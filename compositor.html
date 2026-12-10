@@ -88,7 +88,7 @@
           img.data[i] = v;
           img.data[i + 1] = v - 3;
           img.data[i + 2] = v - 8;
-          img.data[i + 3] = 11;
+          img.data[i + 3] = 10;
         }
         tctx.putImageData(img, 0, 0);
         return tile;
@@ -161,7 +161,7 @@
               midHill: "#1E3A5F",
               nearHill: "#1B4B5A",
               groundRim: "#4FA8A4",
-              badgeBg: "rgba(37, 45, 102, 0.90)",
+              badgeBg: "rgba(37, 45, 102, 0.92)",
               badgeBorder: "#FFD54F",
               badgeText: "#FFF8DC",
               isNight: true,
@@ -175,7 +175,7 @@
               midHill: "#78A476",
               nearHill: "#548A5E",
               groundRim: "#AED581",
-              badgeBg: "rgba(115, 62, 42, 0.90)",
+              badgeBg: "rgba(115, 62, 42, 0.92)",
               badgeBorder: "#FFCC80",
               badgeText: "#FFF9EE",
               isNight: false,
@@ -189,7 +189,7 @@
               midHill: "#226A62",
               nearHill: "#1D5A49",
               groundRim: "#80CBC4",
-              badgeBg: "rgba(33, 66, 78, 0.90)",
+              badgeBg: "rgba(33, 66, 78, 0.92)",
               badgeBorder: "#80DEEA",
               badgeText: "#F3FFFD",
               isNight: false,
@@ -204,7 +204,7 @@
               midHill: "#6EC075",
               nearHill: "#47A556",
               groundRim: "#AED581",
-              badgeBg: "rgba(38, 102, 75, 0.90)",
+              badgeBg: "rgba(38, 102, 75, 0.92)",
               badgeBorder: "#FFE082",
               badgeText: "#FFFDF5",
               isNight: false,
@@ -560,13 +560,11 @@
         c.fill();
         c.stroke();
 
-        // Glossy highlight
         c.fillStyle = "rgba(255, 255, 255, 0.55)";
         c.beginPath();
         c.ellipse(-r * 0.42, -r * 0.25, r * 0.18, r * 0.32, -0.3, 0, Math.PI * 2);
         c.fill();
 
-        // Stem & leaf
         c.strokeStyle = "#5D4037";
         c.lineWidth = 4;
         c.beginPath();
@@ -591,12 +589,10 @@
           ctx.translate(540, 1152 + bob);
           ctx.scale(pop * 1.15, pop * 1.15);
 
-          // Red apples peeking out of woven basket
           drawApple(ctx, -36, -34, 24, -0.15);
           drawApple(ctx, 28, -36, 24, 0.18);
           drawApple(ctx, 0, -48, 26, 0.04);
 
-          // Woven basket body
           ctx.fillStyle = "#C68642";
           ctx.strokeStyle = "#6D421C";
           ctx.lineWidth = 4.5;
@@ -609,7 +605,6 @@
           ctx.fill();
           ctx.stroke();
 
-          // Basket rim & weave lines
           ctx.fillStyle = "#DF9F57";
           roundRectPath(ctx, -86, -34, 172, 16, 8);
           ctx.fill();
@@ -1373,7 +1368,7 @@
         const prog = clamp(timeSec / Math.max(1, state.totalDuration), 0, 1);
 
         ctx.save();
-        ctx.fillStyle = "rgba(22, 19, 44, 0.74)";
+        ctx.fillStyle = "rgba(22, 19, 44, 0.76)";
         ctx.strokeStyle = "rgba(255, 224, 130, 0.72)";
         ctx.lineWidth = 3;
         roundRectPath(ctx, 68, 72, 944, 128, 30);
