@@ -275,9 +275,9 @@ async def synthesize_edge_scene(
     if "boundary" in sig:
         kwargs["boundary"] = "WordBoundary"
     if "connect_timeout" in sig:
-        kwargs["connect_timeout"] = 8
+        kwargs["connect_timeout"] = 10
     if "receive_timeout" in sig:
-        kwargs["receive_timeout"] = 25
+        kwargs["receive_timeout"] = 30
 
     communicate = edge_tts.Communicate(text, voice, **kwargs)
     boundaries: list[dict[str, Any]] = []
@@ -608,25 +608,31 @@ def synthesize_all_scenes(
         )
 
         for kind, name in candidate_order:
-            try:
-                if kind == "edge":
-                    raw_bounds = asyncio.run(
-                        synthesize_edge_scene(narration, name, raw_mp3, rate=rate_str, pitch=pitch_str)
-                    )
-                    src_path = raw_mp3
-                elif kind == "gtts":
-                    raw_bounds = synthesize_gtts_scene(narration, raw_mp3)
-                    src_path = raw_mp3
-                else:
-                    raw_bounds = synthesize_ffmpeg_synthetic_scene(narration, raw_wav, seed=idx * 31)
-                    src_path = raw_wav
+            succeeded = False
+            for attempt in range(2):
+                try:
+                    if kind == "edge":
+                        raw_bounds = asyncio.run(
+                            synthesize_edge_scene(narration, name, raw_mp3, rate=rate_str, pitch=pitch_str)
+                        )
+                        src_path = raw_mp3
+                    elif kind == "gtts":
+                        raw_bounds = synthesize_gtts_scene(narration, raw_mp3)
+                        src_path = raw_mp3
+                    else:
+                        raw_bounds = synthesize_ffmpeg_synthetic_scene(narration, raw_wav, seed=idx * 31)
+                        src_path = raw_wav
 
-                chosen_backend = (kind, name)
-                voice_used_label = name
+                    chosen_backend = (kind, name)
+                    voice_used_label = name
+                    succeeded = True
+                    break
+                except Exception as exc:
+                    if attempt == 0 and kind in ("edge", "gtts"):
+                        continue
+                    log(f"Scene {idx} TTS backend ({kind}:{name}) failed ({exc}); trying fallback.")
+            if succeeded:
                 break
-            except Exception as exc:
-                log(f"Scene {idx} TTS backend ({kind}:{name}) failed ({exc}); trying fallback.")
-                continue
 
         if src_path is None:
             raise RuntimeError(f"All TTS backends failed for scene {idx}.")
