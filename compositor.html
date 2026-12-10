@@ -44,8 +44,8 @@
         particles: [],
         stars: [],
         clouds: [],
-        trees: [],
         paperTile: null,
+        moonCanvas: null,
       };
 
       function clamp(v, lo, hi) {
@@ -84,11 +84,11 @@
         const img = tctx.createImageData(256, 256);
         const rng = seededRng(4242);
         for (let i = 0; i < img.data.length; i += 4) {
-          const v = 225 + Math.floor(rng() * 30);
+          const v = 228 + Math.floor(rng() * 27);
           img.data[i] = v;
           img.data[i + 1] = v - 3;
           img.data[i + 2] = v - 8;
-          img.data[i + 3] = 13;
+          img.data[i + 3] = 11;
         }
         tctx.putImageData(img, 0, 0);
         return tile;
@@ -161,38 +161,35 @@
               midHill: "#1E3A5F",
               nearHill: "#1B4B5A",
               groundRim: "#4FA8A4",
-              accent: "#FFE082",
-              badgeBg: "rgba(37, 45, 102, 0.88)",
+              badgeBg: "rgba(37, 45, 102, 0.90)",
               badgeBorder: "#FFD54F",
               badgeText: "#FFF8DC",
               isNight: true,
             };
           case "cozy_cottage":
             return {
-              skyTop: "#F8B195",
-              skyMid: "#FCD5B5",
+              skyTop: "#F6A88E",
+              skyMid: "#FCD3B2",
               skyBot: "#FFF2D6",
-              farHill: "#A8B899",
-              midHill: "#7DA87B",
-              nearHill: "#5A8F63",
+              farHill: "#A4B895",
+              midHill: "#78A476",
+              nearHill: "#548A5E",
               groundRim: "#AED581",
-              accent: "#FFCA28",
-              badgeBg: "rgba(115, 62, 42, 0.88)",
+              badgeBg: "rgba(115, 62, 42, 0.90)",
               badgeBorder: "#FFCC80",
               badgeText: "#FFF9EE",
               isNight: false,
             };
           case "magic_woods":
             return {
-              skyTop: "#1E4D6B",
-              skyMid: "#3E7A8C",
+              skyTop: "#1B4A68",
+              skyMid: "#39778A",
               skyBot: "#A2D5C6",
-              farHill: "#2D5F6E",
-              midHill: "#256D65",
-              nearHill: "#1F5D4B",
+              farHill: "#2B5E6D",
+              midHill: "#226A62",
+              nearHill: "#1D5A49",
               groundRim: "#80CBC4",
-              accent: "#F48FB1",
-              badgeBg: "rgba(33, 66, 78, 0.88)",
+              badgeBg: "rgba(33, 66, 78, 0.90)",
               badgeBorder: "#80DEEA",
               badgeText: "#F3FFFD",
               isNight: false,
@@ -200,15 +197,14 @@
           case "sunny_meadow":
           default:
             return {
-              skyTop: "#5EC8F2",
+              skyTop: "#54C4F0",
               skyMid: "#9BE2FA",
               skyBot: "#FFF6D1",
-              farHill: "#9FD8A3",
-              midHill: "#72C478",
-              nearHill: "#4CA95A",
+              farHill: "#9BD6A0",
+              midHill: "#6EC075",
+              nearHill: "#47A556",
               groundRim: "#AED581",
-              accent: "#FFD54F",
-              badgeBg: "rgba(42, 106, 79, 0.88)",
+              badgeBg: "rgba(38, 102, 75, 0.90)",
               badgeBorder: "#FFE082",
               badgeText: "#FFFDF5",
               isNight: false,
@@ -234,7 +230,7 @@
         c.save();
         c.translate(x, y);
         c.scale(scale, scale);
-        // Trunk
+
         c.fillStyle = trunkColor;
         c.beginPath();
         c.moveTo(-18, 0);
@@ -244,7 +240,6 @@
         c.closePath();
         c.fill();
 
-        // Canopy puffs (separate paths avoid chord artifacts)
         c.fillStyle = leafColor1;
         for (const [cx, cy, r] of [[0, -185, 76], [-55, -150, 56], [55, -148, 56]]) {
           c.beginPath();
@@ -264,7 +259,6 @@
       function drawCozyCottage(c, x, y, timeSec) {
         c.save();
         c.translate(x, y);
-        // Chimney + curling smoke puffs
         c.fillStyle = "#8D5B4C";
         roundRectPath(c, 52, -210, 32, 74, 6);
         c.fill();
@@ -279,7 +273,6 @@
           c.fill();
         }
 
-        // Cottage body
         c.fillStyle = "#FFF3DF";
         c.strokeStyle = "#B88B6E";
         c.lineWidth = 4;
@@ -287,7 +280,6 @@
         c.fill();
         c.stroke();
 
-        // Shingled roof
         c.fillStyle = "#D86C52";
         c.beginPath();
         c.moveTo(-132, -125);
@@ -299,7 +291,6 @@
         c.lineWidth = 5;
         c.stroke();
 
-        // Cozy arched door
         c.fillStyle = "#8D5B4C";
         c.beginPath();
         c.arc(0, -45, 26, Math.PI, 0);
@@ -312,7 +303,6 @@
         c.arc(14, -22, 4, 0, Math.PI * 2);
         c.fill();
 
-        // Glowing warm windows
         for (const wx of [-62, 62]) {
           const glow = 0.85 + 0.15 * Math.sin(timeSec * 2.5 + wx);
           c.fillStyle = `rgba(255, 213, 79, ${glow})`;
@@ -369,7 +359,6 @@
         ctx.save();
         ctx.globalAlpha = alpha;
 
-        // Sky gradient
         const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT * 0.72);
         sky.addColorStop(0, spec.skyTop);
         sky.addColorStop(0.55, spec.skyMid);
@@ -377,7 +366,6 @@
         ctx.fillStyle = sky;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-        // Celestial bodies & atmosphere
         if (palette === "starry_night") {
           for (const st of state.stars) {
             const tw = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * st.speed + st.phase));
@@ -386,7 +374,6 @@
             ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
             ctx.fill();
           }
-          // Glowing crescent moon (offscreen cutout preserves sky gradient & halo)
           ctx.save();
           ctx.translate(860, 385);
           const moonGlow = ctx.createRadialGradient(0, 0, 20, 0, 0, 145);
@@ -402,7 +389,6 @@
           }
           ctx.restore();
         } else {
-          // Warm smiling storybook sun or magic forest glow
           const sunX = palette === "magic_woods" ? 540 : 840;
           const sunY = palette === "magic_woods" ? 410 : 395;
           const sunR = palette === "magic_woods" ? 190 : 165;
@@ -437,14 +423,12 @@
             ctx.fill();
           }
 
-          // Floating clouds
           for (const cl of state.clouds) {
             const cx = ((cl.x + timeSec * cl.speed) % (WIDTH + 260)) - 130;
             drawCloud(ctx, cx, cl.y, cl.scale, palette === "cozy_cottage" ? 0.72 : 0.85);
           }
         }
 
-        // Magic Woods diagonal fairy beams
         if (palette === "magic_woods") {
           ctx.save();
           for (let i = 0; i < 3; i++) {
@@ -464,7 +448,6 @@
           ctx.restore();
         }
 
-        // Parallax hills (far -> mid -> near)
         const px = Math.sin(timeSec * 0.25) * 18;
         ctx.fillStyle = spec.farHill;
         ctx.beginPath();
@@ -486,7 +469,6 @@
         ctx.closePath();
         ctx.fill();
 
-        // Midground scenic props
         if (palette === "cozy_cottage") {
           drawStorybookTree(ctx, 130, 1135, 0.92, "#6CA86A", "#88C482", "#7C523D");
           drawCozyCottage(ctx, 845, 1125, timeSec);
@@ -503,7 +485,6 @@
           drawStorybookTree(ctx, 955, 1145, 0.88, "#45A05A", "#68C478", "#7E5238");
         }
 
-        // Foreground rolling hill stage
         ctx.fillStyle = spec.nearHill;
         ctx.beginPath();
         ctx.moveTo(-40, 1170);
@@ -513,7 +494,6 @@
         ctx.closePath();
         ctx.fill();
 
-        // Foreground rim highlight & dainty flowers
         ctx.strokeStyle = spec.groundRim;
         ctx.lineWidth = 6;
         ctx.beginPath();
@@ -534,7 +514,6 @@
           ctx.fill();
         }
 
-        // Floating fireflies / sunlit motes
         for (const p of state.particles) {
           const pxPos = (p.x + Math.sin(timeSec * p.vx + p.phase) * 32 + WIDTH) % WIDTH;
           const pyPos = (p.y - timeSec * p.vy * 18) % 1080;
@@ -568,6 +547,183 @@
         return mc;
       }
 
+      function drawApple(c, x, y, r, rot = 0) {
+        c.save();
+        c.translate(x, y);
+        c.rotate(rot);
+        c.fillStyle = "#E53935";
+        c.strokeStyle = "#7F1D1D";
+        c.lineWidth = 3;
+        c.beginPath();
+        c.arc(-r * 0.28, 0, r * 0.78, 0, Math.PI * 2);
+        c.arc(r * 0.28, 0, r * 0.78, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+
+        // Glossy highlight
+        c.fillStyle = "rgba(255, 255, 255, 0.55)";
+        c.beginPath();
+        c.ellipse(-r * 0.42, -r * 0.25, r * 0.18, r * 0.32, -0.3, 0, Math.PI * 2);
+        c.fill();
+
+        // Stem & leaf
+        c.strokeStyle = "#5D4037";
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(0, -r * 0.65);
+        c.lineTo(2, -r * 1.15);
+        c.stroke();
+
+        c.fillStyle = "#66BB6A";
+        c.beginPath();
+        c.ellipse(r * 0.35, -r * 0.98, r * 0.36, r * 0.16, -0.35, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+
+      function drawPropCue(propCue, timeSec, tScene) {
+        if (!propCue || propCue === "none") return;
+        const pop = easeOutBack(clamp(tScene / 0.45, 0, 1));
+        const bob = Math.sin(timeSec * 3.0) * 6;
+
+        ctx.save();
+        if (propCue === "apple_basket") {
+          ctx.translate(540, 1152 + bob);
+          ctx.scale(pop * 1.15, pop * 1.15);
+
+          // Red apples peeking out of woven basket
+          drawApple(ctx, -36, -34, 24, -0.15);
+          drawApple(ctx, 28, -36, 24, 0.18);
+          drawApple(ctx, 0, -48, 26, 0.04);
+
+          // Woven basket body
+          ctx.fillStyle = "#C68642";
+          ctx.strokeStyle = "#6D421C";
+          ctx.lineWidth = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(-78, -24);
+          ctx.lineTo(78, -24);
+          ctx.lineTo(58, 34);
+          ctx.lineTo(-58, 34);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Basket rim & weave lines
+          ctx.fillStyle = "#DF9F57";
+          roundRectPath(ctx, -86, -34, 172, 16, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.strokeStyle = "#8C5828";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-66, -6);
+          ctx.lineTo(66, -6);
+          ctx.moveTo(-62, 14);
+          ctx.lineTo(62, 14);
+          ctx.moveTo(-24, -24);
+          ctx.lineTo(-18, 34);
+          ctx.moveTo(24, -24);
+          ctx.lineTo(18, 34);
+          ctx.stroke();
+        } else if (propCue === "picnic_blanket") {
+          ctx.translate(540, 1162);
+          ctx.scale(pop * 1.1, pop * 1.1);
+          ctx.fillStyle = "rgba(255, 112, 112, 0.92)";
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.ellipse(0, 8, 170, 36, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          drawApple(ctx, -56, -8, 22, -0.1);
+          drawApple(ctx, 54, -6, 22, 0.15);
+          drawApple(ctx, 0, -16, 23, 0);
+        } else if (propCue === "golden_acorn") {
+          ctx.translate(540, 1085 + bob);
+          ctx.scale(pop * 1.2, pop * 1.2);
+          const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 95);
+          glow.addColorStop(0, "rgba(255, 224, 102, 0.72)");
+          glow.addColorStop(1, "rgba(255, 224, 102, 0)");
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(0, 0, 95, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#FFC107";
+          ctx.strokeStyle = "#8D5524";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.ellipse(0, 14, 34, 42, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "#8D5524";
+          roundRectPath(ctx, -40, -28, 80, 22, 10);
+          ctx.fill();
+        } else if (propCue === "glowing_sprout") {
+          ctx.translate(540, 1135 + bob * 0.5);
+          ctx.scale(pop * 1.2, pop * 1.2);
+          ctx.strokeStyle = "#43A047";
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(0, 10);
+          ctx.quadraticCurveTo(4, -35, 0, -68);
+          ctx.stroke();
+
+          for (const dir of [-1, 1]) {
+            ctx.save();
+            ctx.translate(0, -56);
+            ctx.rotate(dir * 0.55);
+            ctx.fillStyle = "#66BB6A";
+            ctx.beginPath();
+            ctx.ellipse(dir * 26, 0, 28, 14, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        } else if (propCue === "twinkling_star") {
+          ctx.translate(540, 985 + bob * 1.4);
+          ctx.scale(pop * 1.1, pop * 1.1);
+          ctx.fillStyle = "#FFF176";
+          ctx.strokeStyle = "#FFA000";
+          ctx.lineWidth = 4;
+          drawStarShape(ctx, 0, 0, 48, 22, 5, 0.8);
+          ctx.fill();
+          ctx.stroke();
+        } else if (propCue === "lantern_glow") {
+          ctx.translate(540, 1055 + bob);
+          ctx.scale(pop * 1.1, pop * 1.1);
+          const lg = ctx.createRadialGradient(0, 0, 10, 0, 0, 110);
+          lg.addColorStop(0, "rgba(255, 202, 40, 0.65)");
+          lg.addColorStop(1, "rgba(255, 202, 40, 0)");
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.arc(0, 0, 110, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#FFE082";
+          ctx.strokeStyle = "#6D4C41";
+          ctx.lineWidth = 4;
+          roundRectPath(ctx, -28, -36, 56, 72, 16);
+          ctx.fill();
+          ctx.stroke();
+        } else if (propCue === "rainbow_sparkle") {
+          const colors = ["#FF8A80", "#FFD54F", "#AED581", "#80DEEA", "#CE93D8"];
+          for (let i = 0; i < 7; i++) {
+            const ang = timeSec * 1.6 + i * 0.9;
+            const rx = 540 + Math.cos(ang) * 230;
+            const ry = 880 + Math.sin(ang) * 140;
+            ctx.fillStyle = colors[i % colors.length];
+            drawStarShape(ctx, rx, ry, 18, 8, 4);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
       function computeMouthOpen(scene, timeSec) {
         if (!scene || !Array.isArray(scene.words)) return 0;
         for (const w of scene.words) {
@@ -593,7 +749,6 @@
           c.translate(ex, eyeY);
 
           if (blinkFactor > 0.72) {
-            // Happy closed curved blink
             c.strokeStyle = "#2D2235";
             c.lineWidth = 5;
             c.lineCap = "round";
@@ -603,19 +758,16 @@
           } else {
             const ry = isSurprised ? 19 : 16 * (1 - blinkFactor * 0.7);
             const rx = isSurprised ? 16 : 14;
-            // White sclera
             c.fillStyle = "#FFFFFF";
             c.beginPath();
             c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
             c.fill();
 
-            // Dark iris
             c.fillStyle = "#2A2036";
             c.beginPath();
             c.ellipse(lookOffset * 2.5, 1, rx * 0.72, ry * 0.78, 0, 0, Math.PI * 2);
             c.fill();
 
-            // Big storybook catchlight
             c.fillStyle = "#FFFFFF";
             c.beginPath();
             c.arc(-3 + lookOffset * 1.5, -4, isSurprised ? 5.5 : 4.5, 0, Math.PI * 2);
@@ -625,7 +777,6 @@
             c.fill();
           }
 
-          // Expressive eyebrows
           c.strokeStyle = "#3E2C26";
           c.lineWidth = 4.5;
           c.lineCap = "round";
@@ -661,7 +812,6 @@
           c.beginPath();
           c.ellipse(0, 2, w, h, 0, 0, Math.PI * 2);
           c.fill();
-          // Cute pink tongue
           c.fillStyle = "#FF8A9E";
           c.beginPath();
           c.ellipse(0, 2 + h * 0.35, w * 0.6, h * 0.42, 0, 0, Math.PI);
@@ -690,7 +840,6 @@
       }
 
       function drawCharacter(charKey, emotion, actionPreset, mouthOpen, timeSec, tScene, customPos = null) {
-        // Compute motion transforms from actionPreset
         let offsetX = 0;
         let offsetY = 0;
         let scaleX = 1;
@@ -702,8 +851,8 @@
         const breath = Math.sin(timeSec * 3.1) * 4;
         if (actionPreset === "hop_in") {
           const p = clamp(tScene / 0.65, 0, 1);
-          offsetX = lerp(-320, 0, easeOutCubic(p));
-          const arc = Math.sin(p * Math.PI) * 145;
+          offsetX = lerp(-260, 0, easeOutCubic(p));
+          const arc = Math.sin(p * Math.PI) * 135;
           offsetY = -arc + (p < 1 ? 0 : Math.abs(Math.sin(timeSec * 4.5)) * -12);
           if (p > 0.88 && p < 1.0) {
             scaleX = 1.08;
@@ -715,18 +864,17 @@
           waveAngle = Math.sin(timeSec * 7.5) * 0.45;
         } else if (actionPreset === "peek_wonder") {
           const p = clamp(tScene / 0.55, 0, 1);
-          offsetX = lerp(-170, 0, easeOutBack(p));
+          offsetX = lerp(-150, 0, easeOutBack(p));
           rot = 0.08 + Math.sin(timeSec * 2.2) * 0.04;
           offsetY = breath;
         } else if (actionPreset === "celebrate") {
           const jump = Math.abs(Math.sin(timeSec * 5.6));
-          offsetY = -jump * 42;
+          offsetY = -jump * 40;
           scaleX = 1 + (1 - jump) * 0.05;
           scaleY = 1 - (1 - jump) * 0.04;
           rot = Math.sin(timeSec * 4.2) * 0.05;
           celebrateRaise = 1;
         } else {
-          // bounce_talk
           const bounce = mouthOpen > 0.1 ? Math.abs(Math.sin(timeSec * 8.0)) * 14 : Math.abs(Math.sin(timeSec * 3.2)) * 8;
           offsetY = -bounce;
           scaleY = 1 + bounce * 0.002;
@@ -736,18 +884,16 @@
 
         const baseX = customPos ? customPos.x : 540;
         const baseY = customPos ? customPos.y : 1120;
-        const baseScale = customPos ? customPos.scale : 1.18;
+        const baseScale = customPos ? customPos.scale : 1.12;
 
-        // Ground shadow
         ctx.save();
         const shadowScale = clamp(1 - Math.abs(offsetY) / 240, 0.55, 1.05) * baseScale;
         ctx.fillStyle = "rgba(18, 28, 35, 0.28)";
         ctx.beginPath();
-        ctx.ellipse(baseX + offsetX, baseY + 12, 118 * shadowScale, 26 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.ellipse(baseX + offsetX, baseY + 12, 114 * shadowScale, 25 * shadowScale, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // Natural blinking every ~3.2s
         const blinkPhase = (timeSec + 0.7) % 3.2;
         const blinkFactor = emotion === "surprised" ? 0 : blinkPhase < 0.14 ? Math.sin((blinkPhase / 0.14) * Math.PI) : 0;
         const lookOffset = Math.sin(timeSec * 1.4) * 0.8;
@@ -760,16 +906,15 @@
         if (charKey === "fox_cub") {
           drawFoxCub(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
         } else if (charKey === "little_bear") {
-          drawLittleBear(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
+          drawLittleBear(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise);
         } else if (charKey === "wise_owl") {
-          drawWiseOwl(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
+          drawWiseOwl(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise);
         } else if (charKey === "sunny_bunny") {
           drawSunnyBunny(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
         } else {
           drawStarBuddy(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
         }
 
-        // Emotion floating sparkles / hearts
         if (emotion === "caring") {
           const hy = -335 - Math.abs(Math.sin(timeSec * 2.5)) * 18;
           drawMiniHeart(ctx, 115, hy, 16, "#FF6F91");
@@ -781,7 +926,7 @@
           const colors = ["#FFD54F", "#FF8A80", "#80DEEA", "#B388FF"];
           for (let i = 0; i < 6; i++) {
             const ang = timeSec * 1.8 + i * 1.05;
-            const r = 165 + (i % 2) * 28;
+            const r = 162 + (i % 2) * 24;
             ctx.fillStyle = colors[i % colors.length];
             drawStarShape(ctx, Math.cos(ang) * r, -180 + Math.sin(ang) * r * 0.7, 13, 6, 4);
             ctx.fill();
@@ -803,7 +948,6 @@
       }
 
       function drawFoxCub(c, emotion, mouthOpen, blink, look, waveAngle, celebrate, t) {
-        // Swaying bushy tail
         c.save();
         c.translate(-75, -80);
         c.rotate(-0.35 + Math.sin(t * 4) * 0.16);
@@ -817,31 +961,25 @@
         c.fill();
         c.restore();
 
-        // Body
         c.fillStyle = "#F07834";
         c.beginPath();
         c.ellipse(0, -95, 76, 88, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Fluffy cream belly
         c.fillStyle = "#FFF4E3";
         c.beginPath();
         c.ellipse(0, -82, 46, 62, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Little feet
         c.fillStyle = "#3D2B28";
         c.beginPath();
         c.ellipse(-38, -12, 26, 15, 0, 0, Math.PI * 2);
         c.ellipse(38, -12, 26, 15, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Arms / Paws
         for (const dir of [-1, 1]) {
           c.save();
-          const armPivotX = dir * 64;
-          const armPivotY = -125;
-          c.translate(armPivotX, armPivotY);
+          c.translate(dir * 64, -125);
           const ang = celebrate ? dir * -2.1 : (dir === 1 && waveAngle !== 0 ? -2.0 + waveAngle : dir * 0.45);
           c.rotate(ang);
           c.fillStyle = "#E86A2C";
@@ -854,17 +992,14 @@
           c.restore();
         }
 
-        // Cozy sky-blue scarf
         c.fillStyle = "#4FC3F7";
         roundRectPath(c, -56, -162, 112, 26, 13);
         c.fill();
         roundRectPath(c, 18, -152, 26, 48, 10);
         c.fill();
 
-        // Head
         c.save();
         c.translate(0, -238);
-        // Pointed Fox Ears
         for (const dir of [-1, 1]) {
           c.save();
           c.translate(dir * 58, -58);
@@ -876,7 +1011,6 @@
           c.lineTo(34, 24);
           c.closePath();
           c.fill();
-          // Dark ear tip
           c.fillStyle = "#3D2B28";
           c.beginPath();
           c.moveTo(-14, -30);
@@ -884,7 +1018,6 @@
           c.lineTo(14, -30);
           c.closePath();
           c.fill();
-          // Inner ear
           c.fillStyle = "#FFCBD4";
           c.beginPath();
           c.moveTo(-17, 14);
@@ -895,13 +1028,11 @@
           c.restore();
         }
 
-        // Face oval with cheek tufts
         c.fillStyle = "#F07834";
         c.beginPath();
         c.ellipse(0, 0, 92, 78, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Cream cheek fur
         c.fillStyle = "#FFF4E3";
         c.beginPath();
         c.ellipse(-44, 28, 48, 36, -0.15, 0, Math.PI * 2);
@@ -909,7 +1040,6 @@
         c.ellipse(0, 42, 42, 28, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Rosy blush
         c.fillStyle = "rgba(255, 138, 158, 0.55)";
         c.beginPath();
         c.ellipse(-52, 22, 16, 10, 0, 0, Math.PI * 2);
@@ -918,7 +1048,6 @@
 
         drawEyesAndExpression(c, 34, -8, emotion, blink, look);
 
-        // Button fox nose
         c.fillStyle = "#2E2124";
         c.beginPath();
         c.ellipse(0, 22, 13, 9, 0, 0, Math.PI * 2);
@@ -929,31 +1058,26 @@
       }
 
       function drawLittleBear(c, emotion, mouthOpen, blink, look, waveAngle, celebrate) {
-        // Round bear body
         c.fillStyle = "#A96E44";
         c.beginPath();
         c.ellipse(0, -100, 90, 96, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Cream tummy
         c.fillStyle = "#F7DFC2";
         c.beginPath();
         c.ellipse(0, -88, 56, 66, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Cute green storybook vest band
         c.fillStyle = "#66BB6A";
         roundRectPath(c, -66, -158, 132, 28, 14);
         c.fill();
 
-        // Feet
         c.fillStyle = "#8C5632";
         c.beginPath();
         c.ellipse(-44, -12, 30, 17, 0, 0, Math.PI * 2);
         c.ellipse(44, -12, 30, 17, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Arms
         for (const dir of [-1, 1]) {
           c.save();
           c.translate(dir * 78, -135);
@@ -969,7 +1093,6 @@
           c.restore();
         }
 
-        // Bear Head
         c.save();
         c.translate(0, -242);
         for (const dir of [-1, 1]) {
@@ -988,7 +1111,6 @@
         c.ellipse(0, 0, 96, 84, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Snout patch
         c.fillStyle = "#F7DFC2";
         c.beginPath();
         c.ellipse(0, 26, 44, 32, 0, 0, Math.PI * 2);
@@ -1012,19 +1134,16 @@
       }
 
       function drawWiseOwl(c, emotion, mouthOpen, blink, look, waveAngle, celebrate) {
-        // Tail feathers
         c.fillStyle = "#5B4B8A";
         c.beginPath();
         c.ellipse(0, -18, 40, 24, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Owl plump body
         c.fillStyle = "#6F5BA8";
         c.beginPath();
         c.ellipse(0, -112, 86, 102, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Cream scalloped belly
         c.fillStyle = "#FBF3E4";
         c.beginPath();
         c.ellipse(0, -96, 56, 72, 0, 0, Math.PI * 2);
@@ -1040,7 +1159,6 @@
           }
         }
 
-        // Cute orange feet
         c.fillStyle = "#FFB300";
         for (const dir of [-1, 1]) {
           c.beginPath();
@@ -1048,7 +1166,6 @@
           c.fill();
         }
 
-        // Flapping Wings
         for (const dir of [-1, 1]) {
           c.save();
           c.translate(dir * 78, -142);
@@ -1061,7 +1178,6 @@
           c.restore();
         }
 
-        // Head & ear tufts
         c.save();
         c.translate(0, -238);
         for (const dir of [-1, 1]) {
@@ -1079,7 +1195,6 @@
         c.ellipse(0, 0, 90, 76, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Owl feather spectacles
         c.fillStyle = "#FBF3E4";
         for (const dir of [-1, 1]) {
           c.beginPath();
@@ -1087,7 +1202,6 @@
           c.fill();
         }
 
-        // Scholarly golden glasses rim
         c.strokeStyle = "#FFD54F";
         c.lineWidth = 4.5;
         for (const dir of [-1, 1]) {
@@ -1102,7 +1216,6 @@
 
         drawEyesAndExpression(c, 34, -6, emotion, blink, look);
 
-        // Beak (opens smoothly on mouthOpen!)
         c.fillStyle = "#FFA726";
         c.beginPath();
         c.moveTo(-14, 14);
@@ -1120,13 +1233,11 @@
       }
 
       function drawSunnyBunny(c, emotion, mouthOpen, blink, look, waveAngle, celebrate, t) {
-        // Cotton tail peeking behind
         c.fillStyle = "#FFFFFF";
         c.beginPath();
         c.arc(-68, -48, 28, 0, Math.PI * 2);
         c.fill();
 
-        // Body
         c.fillStyle = "#FFF4EC";
         c.beginPath();
         c.ellipse(0, -96, 74, 88, 0, 0, Math.PI * 2);
@@ -1137,7 +1248,6 @@
         c.ellipse(0, -84, 46, 58, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Clover bow
         c.fillStyle = "#FF80AB";
         c.beginPath();
         c.arc(-14, -154, 12, 0, Math.PI * 2);
@@ -1148,14 +1258,12 @@
         c.arc(0, -154, 7, 0, Math.PI * 2);
         c.fill();
 
-        // Feet
         c.fillStyle = "#FFF4EC";
         c.beginPath();
         c.ellipse(-38, -12, 30, 15, 0, 0, Math.PI * 2);
         c.ellipse(38, -12, 30, 15, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Arms
         for (const dir of [-1, 1]) {
           c.save();
           c.translate(dir * 62, -130);
@@ -1167,7 +1275,6 @@
           c.restore();
         }
 
-        // Head & Long Bunny Ears
         c.save();
         c.translate(0, -236);
         for (const dir of [-1, 1]) {
@@ -1213,7 +1320,6 @@
         c.save();
         c.translate(0, -175 + hover);
 
-        // Radiant glow behind Star Buddy
         const aura = c.createRadialGradient(0, 0, 40, 0, 0, 175);
         aura.addColorStop(0, "rgba(255, 238, 88, 0.62)");
         aura.addColorStop(1, "rgba(255, 238, 88, 0)");
@@ -1222,14 +1328,12 @@
         c.arc(0, 0, 175, 0, Math.PI * 2);
         c.fill();
 
-        // Cute little boots
         c.fillStyle = "#FF8F00";
         c.beginPath();
         c.ellipse(-34, 136, 22, 13, 0, 0, Math.PI * 2);
         c.ellipse(34, 136, 22, 13, 0, 0, Math.PI * 2);
         c.fill();
 
-        // Cute waving arms
         for (const dir of [-1, 1]) {
           c.save();
           c.translate(dir * 88, 10);
@@ -1241,7 +1345,6 @@
           c.restore();
         }
 
-        // Rounded golden 5-point star body
         const starGrad = c.createLinearGradient(0, -145, 0, 135);
         starGrad.addColorStop(0, "#FFF176");
         starGrad.addColorStop(1, "#FFB300");
@@ -1252,7 +1355,6 @@
         c.fill();
         c.stroke();
 
-        // Cheek blushes
         c.fillStyle = "rgba(255, 112, 67, 0.45)";
         c.beginPath();
         c.ellipse(-48, 18, 15, 9, 0, 0, Math.PI * 2);
@@ -1271,15 +1373,13 @@
         const prog = clamp(timeSec / Math.max(1, state.totalDuration), 0, 1);
 
         ctx.save();
-        // Translucent warm storybook header pill
-        ctx.fillStyle = "rgba(22, 19, 44, 0.72)";
-        ctx.strokeStyle = "rgba(255, 224, 130, 0.68)";
+        ctx.fillStyle = "rgba(22, 19, 44, 0.74)";
+        ctx.strokeStyle = "rgba(255, 224, 130, 0.72)";
         ctx.lineWidth = 3;
         roundRectPath(ctx, 68, 72, 944, 128, 30);
         ctx.fill();
         ctx.stroke();
 
-        // Channel pill & countdown
         ctx.fillStyle = "#FFD54F";
         roundRectPath(ctx, 92, 90, 224, 34, 17);
         ctx.fill();
@@ -1289,7 +1389,6 @@
         ctx.textBaseline = "middle";
         ctx.fillText("WONDERTALE KIDS", 204, 108);
 
-        // Countdown timer pill on right
         ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
         roundRectPath(ctx, 888, 88, 100, 38, 19);
         ctx.fill();
@@ -1297,7 +1396,6 @@
         ctx.font = `700 22px ${FONT_STACK}`;
         ctx.fillText(`${mins}:${secs}`, 938, 108);
 
-        // Story Title
         ctx.fillStyle = "#FFFFFF";
         ctx.font = `800 32px ${FONT_STACK}`;
         ctx.textAlign = "left";
@@ -1307,7 +1405,6 @@
         }
         ctx.fillText(titleText, 94, 152);
 
-        // Story progress bar
         ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
         roundRectPath(ctx, 94, 178, 892, 9, 5);
         ctx.fill();
@@ -1358,19 +1455,19 @@
 
         ctx.save();
         ctx.globalAlpha = fade;
-        ctx.translate(775, 535);
+        ctx.translate(825, 535);
         ctx.rotate(-0.12);
         ctx.scale(enter, enter);
 
         ctx.fillStyle = style.fill;
         ctx.strokeStyle = style.stroke;
         ctx.lineWidth = 6;
-        drawStarShape(ctx, 0, 0, 118, 84, 10);
+        drawStarShape(ctx, 0, 0, 114, 80, 10);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = style.text;
-        ctx.font = `900 ${sfxCue.length > 6 ? 28 : 34}px ${FONT_STACK}`;
+        ctx.font = `900 ${sfxCue.length > 6 ? 27 : 33}px ${FONT_STACK}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(sfxCue, 0, 2);
@@ -1378,13 +1475,13 @@
       }
 
       function drawMoralBanner(timeSec) {
-        const showWindow = 5.2;
+        const showWindow = 5.4;
         const startShow = Math.max(0, state.totalDuration - showWindow);
         if (timeSec < startShow || !state.moral) return;
 
         const tIn = clamp((timeSec - startShow) / 0.55, 0, 1);
         const slide = easeOutBack(tIn);
-        const y = lerp(1280, 1205, slide);
+        const y = lerp(1285, 1205, slide);
 
         ctx.save();
         ctx.globalAlpha = clamp(tIn * 1.4, 0, 1);
@@ -1426,13 +1523,12 @@
 
         ctx.save();
         const boxX = 72;
-        const boxW = 876; // keeps clear of right-side YouTube Shorts UI column
+        const boxW = 876;
         const maxLineW = boxW - 64;
         const fontSize = 44;
         const lineHeight = 58;
         ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
 
-        // Group words into centered display lines
         const rows = [];
         let curRow = [];
         let curW = 0;
@@ -1456,9 +1552,8 @@
         const boxH = Math.max(118, rows.length * lineHeight + 52);
         const boxY = 1350;
 
-        // Frosted storybook caption card
-        ctx.fillStyle = "rgba(21, 16, 44, 0.84)";
-        ctx.strokeStyle = "rgba(255, 213, 79, 0.72)";
+        ctx.fillStyle = "rgba(21, 16, 44, 0.85)";
+        ctx.strokeStyle = "rgba(255, 213, 79, 0.74)";
         ctx.lineWidth = 4;
         roundRectPath(ctx, boxX, boxY, boxW, boxH, 32);
         ctx.fill();
@@ -1501,7 +1596,7 @@
       function drawVignetteAndGrain() {
         const vig = ctx.createRadialGradient(WIDTH / 2, HEIGHT * 0.48, WIDTH * 0.35, WIDTH / 2, HEIGHT * 0.5, HEIGHT * 0.75);
         vig.addColorStop(0, "rgba(0,0,0,0)");
-        vig.addColorStop(1, "rgba(12, 10, 26, 0.32)");
+        vig.addColorStop(1, "rgba(12, 10, 26, 0.30)");
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
@@ -1534,16 +1629,58 @@
         };
       }
 
+      function applyCameraMotion(motion, tScene, timeSec) {
+        const p = clamp(tScene / 2.5, 0, 1);
+        let scale = 1.0;
+        let tx = 0;
+        let ty = 0;
+        let rot = 0;
+
+        if (motion === "zoom_in") {
+          scale = lerp(1.0, 1.055, easeOutCubic(p));
+          ty = lerp(0, -16, easeOutCubic(p));
+        } else if (motion === "hero_push") {
+          scale = lerp(1.01, 1.045, easeOutCubic(p));
+          ty = lerp(0, -10, easeOutCubic(p));
+        } else if (motion === "pan_right") {
+          scale = 1.035;
+          tx = lerp(-18, 12, easeOutCubic(p));
+        } else if (motion === "celebrate_sway") {
+          scale = 1.03 + Math.sin(timeSec * 3.0) * 0.012;
+          rot = Math.sin(timeSec * 2.2) * 0.01;
+        } else {
+          scale = 1.02;
+          tx = Math.sin(timeSec * 1.1) * 10;
+          ty = Math.cos(timeSec * 0.9) * 6;
+        }
+
+        ctx.translate(WIDTH / 2 + tx, HEIGHT / 2 + ty);
+        ctx.rotate(rot);
+        ctx.scale(scale, scale);
+        ctx.translate(-WIDTH / 2, -HEIGHT / 2);
+      }
+
       window.initCompositor = function initCompositor(config) {
         const linesPayload = config && config.lines ? config.lines : config || {};
         const scriptPayload = (config && config.script) || {};
+        const scriptScenes = Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : [];
         const rawLines = Array.isArray(linesPayload.lines)
           ? linesPayload.lines
           : Array.isArray(linesPayload)
           ? linesPayload
-          : Array.isArray(scriptPayload.scenes)
-          ? scriptPayload.scenes
-          : [];
+          : scriptScenes;
+
+        const mergedLines = rawLines.map((ln, i) => {
+          const scMeta = scriptScenes[i] || {};
+          return {
+            ...scMeta,
+            ...ln,
+            prop_cue: ln.prop_cue || scMeta.prop_cue || "none",
+            secondary_character: ln.secondary_character || scMeta.secondary_character || "none",
+            camera_motion: ln.camera_motion || scMeta.camera_motion || "gentle_drift",
+            mood_tone: ln.mood_tone || scMeta.mood_tone || "playful",
+          };
+        });
 
         state.fps = Number(config?.fps || linesPayload.fps || 24);
         state.totalDuration = Number(config?.totalDuration || linesPayload.total_duration || 40);
@@ -1552,7 +1689,8 @@
         state.themePalette = String(
           config?.theme_palette || scriptPayload.theme_palette || linesPayload.theme_palette || "sunny_meadow"
         );
-        state.lines = rawLines;
+        state.scenes = scriptScenes;
+        state.lines = mergedLines;
 
         const rng = seededRng(202612);
         state.stars = Array.from({ length: 75 }, () => ({
@@ -1591,7 +1729,7 @@
         };
       };
 
-      window.renderFrameToJpeg = function renderFrameToJpeg(timeSec, quality = 0.88) {
+      window.renderFrameToJpeg = function renderFrameToJpeg(timeSec, quality = 0.92) {
         if (!state.initialized) {
           window.initCompositor({});
         }
@@ -1600,7 +1738,11 @@
         const bgSetting = (scene && scene.bg_setting) || state.themePalette;
         const tScene = scene ? Math.max(0, t - Number(scene.start || 0)) : t;
 
-        // Draw primary background & cross-fade if background setting changed
+        ctx.save();
+        if (scene && scene.camera_motion) {
+          applyCameraMotion(scene.camera_motion, tScene, t);
+        }
+
         if (prevScene && prevScene.bg_setting && prevScene.bg_setting !== bgSetting && tScene < 0.45) {
           drawBackground(prevScene.bg_setting, t, 1.0);
           drawBackground(bgSetting, t, clamp(tScene / 0.45, 0, 1));
@@ -1608,18 +1750,45 @@
           drawBackground(bgSetting, t, 1.0);
         }
 
-        // Draw character with lip-synced talking mouth, blink, emotion & action preset
         if (scene) {
+          const secChar = scene.secondary_character && scene.secondary_character !== "none" && scene.secondary_character !== scene.character_key
+            ? scene.secondary_character
+            : null;
           const mouthOpen = computeMouthOpen(scene, t);
-          drawCharacter(
-            scene.character_key || "fox_cub",
-            scene.emotion || "happy",
-            scene.action_preset || "bounce_talk",
-            mouthOpen,
-            t,
-            tScene
-          );
+
+          if (secChar) {
+            drawCharacter(
+              secChar,
+              scene.emotion === "surprised" ? "curious" : "happy",
+              "wave_hello",
+              0.0,
+              t + 0.4,
+              tScene,
+              { x: 750, y: 1138, scale: 0.92 }
+            );
+            drawPropCue(scene.prop_cue, t, tScene);
+            drawCharacter(
+              scene.character_key || "fox_cub",
+              scene.emotion || "happy",
+              scene.action_preset || "bounce_talk",
+              mouthOpen,
+              t,
+              tScene,
+              { x: 375, y: 1126, scale: 1.04 }
+            );
+          } else {
+            drawPropCue(scene.prop_cue, t, tScene);
+            drawCharacter(
+              scene.character_key || "fox_cub",
+              scene.emotion || "happy",
+              scene.action_preset || "bounce_talk",
+              mouthOpen,
+              t,
+              tScene
+            );
+          }
         }
+        ctx.restore();
 
         drawTopHeader(t);
         if (scene) {
@@ -1630,10 +1799,10 @@
         drawWordHighlightedCaptions(scene, t);
         drawVignetteAndGrain();
 
-        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.88, 0.1, 1.0));
+        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.92, 0.1, 1.0));
       };
 
-      window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.92) {
+      window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.94) {
         if (!state.initialized) {
           window.initCompositor({});
         }
@@ -1648,11 +1817,12 @@
         }
         const hero = uniqueChars[0] || "fox_cub";
         const sidekick = uniqueChars[1] || "sunny_bunny";
+        const coverProp = (state.lines.find((s) => s.prop_cue && s.prop_cue !== "none") || {}).prop_cue || "apple_basket";
 
-        drawCharacter(sidekick, "happy", "wave_hello", 0.0, 1.2, 1.2, { x: 770, y: 1180, scale: 0.92 });
-        drawCharacter(hero, "happy", "celebrate", 0.35, 1.4, 1.4, { x: 375, y: 1210, scale: 1.25 });
+        drawCharacter(sidekick, "happy", "wave_hello", 0.0, 1.2, 1.2, { x: 775, y: 1175, scale: 0.92 });
+        drawPropCue(coverProp, 1.2, 1.2);
+        drawCharacter(hero, "happy", "celebrate", 0.35, 1.4, 1.4, { x: 365, y: 1205, scale: 1.20 });
 
-        // Top WonderTale Kids ribbon
         ctx.save();
         ctx.fillStyle = "#FFD54F";
         ctx.strokeStyle = "#3E2723";
@@ -1666,7 +1836,6 @@
         ctx.textBaseline = "middle";
         ctx.fillText("WONDERTALE KIDS • MORAL STORY", WIDTH / 2, 159);
 
-        // Big eye-catching cover title card
         ctx.fillStyle = "rgba(24, 18, 48, 0.94)";
         ctx.strokeStyle = "#FFD54F";
         ctx.lineWidth = 7;
@@ -1686,7 +1855,6 @@
           ctx.fillText(titleLines[i], WIDTH / 2, titleStartY + i * lineH);
         }
 
-        // Bottom moral pill
         ctx.fillStyle = "rgba(255, 248, 225, 0.96)";
         ctx.strokeStyle = "#FFB300";
         ctx.lineWidth = 6;
@@ -1711,7 +1879,7 @@
         ctx.restore();
 
         drawVignetteAndGrain();
-        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.92, 0.1, 1.0));
+        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.94, 0.1, 1.0));
       };
     })();
   </script>
