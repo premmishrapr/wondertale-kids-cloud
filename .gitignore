@@ -1,0 +1,12 @@
+output/
+audio/
+data/*.json
+__pycache__/
+*.pyc
+node_modules/
+.env
+.youtube_token.json
+client_secret*.json
+service_account*.json
+tmp/
+*.log

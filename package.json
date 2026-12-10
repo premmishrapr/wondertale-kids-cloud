@@ -1,0 +1,16 @@
+{
+  "name": "wondertale-kids-shorts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automated YouTube Shorts rendering pipeline for WonderTale Kids",
+  "type": "module",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "^23.11.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

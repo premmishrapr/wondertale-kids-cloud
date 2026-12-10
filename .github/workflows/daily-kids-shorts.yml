@@ -1,0 +1,124 @@
+name: Daily WonderTale Kids Shorts
+
+on:
+  schedule:
+    # Runs twice daily at 13:00 UTC (8 AM EST / 9 AM EDT) and 22:00 UTC (5 PM EST / 6 PM EDT)
+    - cron: '0 13,22 * * *'
+  workflow_dispatch:
+    inputs:
+      sr_no:
+        description: "Specific episode Sr. No. to generate (leave blank for next pending row)"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Render video & thumbnail without uploading to YouTube or updating Google Sheet"
+        required: false
+        type: boolean
+        default: false
+      privacy_status:
+        description: "YouTube video privacy status ('private' skips upload)"
+        required: false
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+        default: public
+
+permissions:
+  contents: write
+
+jobs:
+  produce-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Verify FFmpeg, fonts, and Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation fonts-dejavu-core
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
+          fi
+          ffmpeg -version | head -n 2
+          which google-chrome || which chromium || which chromium-browser
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Node dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run WonderTale Kids Shorts pipeline
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'WonderTale Kids' }}
+          MAX_SHORTS_PER_DAY: "2"
+          PRIVACY_STATUS: ${{ github.event.inputs.privacy_status || 'public' }}
+        run: |
+          ARGS=()
+          if [ -n "${{ github.event.inputs.sr_no }}" ]; then
+            ARGS+=(--sr-no "${{ github.event.inputs.sr_no }}")
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "${{ github.event.inputs.privacy_status }}" ]; then
+            ARGS+=(--privacy-status "${{ github.event.inputs.privacy_status }}")
+          fi
+          python orchestrate.py "${ARGS[@]}"
+
+      - name: Upload rendered workflow artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wondertale-short-${{ github.run_number }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            output/short.mp4
+            output/thumbnail.jpg
+            data/script.json
+            data/lines.json
+
+      - name: Commit published history
+        if: >-
+          success() &&
+          github.event.inputs.dry_run != 'true' &&
+          github.event.inputs.privacy_status != 'private'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- published.json 2>/dev/null || [ -n "$(git status --porcelain published.json)" ]; then
+            git add published.json
+            git commit -m "chore: record published WonderTale Kids Short [skip ci]"
+            git push
+          fi
