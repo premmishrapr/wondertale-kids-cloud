@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       privacy_status:
-        description: "YouTube video privacy status ('private' skips upload)"
+        description: "YouTube video privacy status ('private' skips upload; unlimited runs allowed)"
         required: false
         type: choice
         options:
@@ -80,8 +80,13 @@ jobs:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN || secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
           EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'WonderTale Kids' }}
           MAX_SHORTS_PER_DAY: "2"
+          MANUAL_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          UNLIMITED_UPLOADS: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
           PRIVACY_STATUS: ${{ github.event.inputs.privacy_status || 'public' }}
         run: |
           ARGS=()
