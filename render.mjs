@@ -3,8 +3,9 @@
  * WonderTale Kids — Multi-worker Puppeteer + FFmpeg 9:16 Renderer (render.mjs).
  *
  * Auto-detects Chrome/Chromium/Edge across Linux, Windows, and macOS, drives
- * compositor.html across parallel Puppeteer worker pages, saves output/thumbnail.jpg,
- * and pipes raw JPEG frames into FFmpeg muxed with audio/mix.m4a -> output/short.mp4.
+ * compositor.html across parallel Puppeteer worker pages with full story &
+ * scene direction metadata, captures a crisp cover thumbnail, and pipes raw
+ * JPEG frames into FFmpeg muxed with audio/mix.m4a -> output/short.mp4.
  */
 
 import { execSync, spawn } from "node:child_process";
@@ -35,7 +36,7 @@ function log(msg) {
 }
 
 function parseCliArgs(argv) {
-  const args = { workers: null, quality: 0.88 };
+  const args = { workers: null, quality: 0.92 };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--workers" && argv[i + 1]) {
@@ -118,6 +119,9 @@ function detectChromeExecutable() {
 }
 
 function decodeDataUrlToBuffer(dataUrl) {
+  if (typeof dataUrl !== "string" || !dataUrl.length) {
+    throw new Error("Empty frame data URL returned by compositor.");
+  }
   const commaIdx = dataUrl.indexOf(",");
   const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
   return Buffer.from(b64, "base64");
@@ -133,6 +137,7 @@ async function createWorker(executablePath, compositorUrl, config) {
       "--disable-dev-shm-usage",
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
+      "--font-render-hinting=full",
       "--hide-scrollbars",
       "--mute-audio",
     ],
@@ -140,7 +145,15 @@ async function createWorker(executablePath, compositorUrl, config) {
 
   const page = await browser.newPage();
   await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
-  await page.goto(compositorUrl, { waitUntil: "load" });
+  await page.goto(compositorUrl, { waitUntil: "networkidle0" }).catch(async () => {
+    await page.goto(compositorUrl, { waitUntil: "load" });
+  });
+  await page.evaluate(async () => {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+  });
+
   const initRes = await page.evaluate((cfg) => window.initCompositor(cfg), config);
   if (!initRes || !initRes.ok) {
     await browser.close();
@@ -178,7 +191,7 @@ async function main() {
   const fps = Number(linesData.fps || 24);
   const totalDuration = Number(linesData.total_duration || 40);
   const totalFrames = Math.max(1, Math.round(totalDuration * fps));
-  const jpegQuality = Math.min(1.0, Math.max(0.5, cli.quality || 0.88));
+  const jpegQuality = Math.min(0.98, Math.max(0.65, Number.isFinite(cli.quality) ? cli.quality : 0.92));
 
   const cpuCount = os.cpus()?.length || 2;
   const envWorkers = Number(process.env.RENDER_WORKERS || 0);
@@ -187,18 +200,26 @@ async function main() {
 
   const executablePath = detectChromeExecutable();
   const compositorUrl = pathToFileURL(COMPOSITOR_PATH).href;
+  const scenes = Array.isArray(linesData.scenes) && linesData.scenes.length
+    ? linesData.scenes
+    : Array.isArray(scriptData.scenes)
+      ? scriptData.scenes
+      : [];
+
   const config = {
     fps,
     totalDuration,
     title: scriptData.title || linesData.title || "WonderTale Kids",
     moral: scriptData.moral || linesData.moral || "",
+    series: scriptData.series || linesData.series || "WonderTale Classics",
     theme_palette: scriptData.theme_palette || linesData.theme_palette || "sunny_meadow",
+    scenes,
     lines: linesData,
     script: scriptData,
   };
 
   log(
-    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${totalDuration.toFixed(2)}s)`
+    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${totalDuration.toFixed(2)}s, q=${jpegQuality})`
   );
 
   const workers = [];
@@ -211,8 +232,18 @@ async function main() {
     );
     workers.push(...launched);
 
-    // Render cover thumbnail from primary worker
-    const coverDataUrl = await workers[0].page.evaluate(() => window.renderCoverToJpeg(0.92));
+    // Render cover thumbnail (prefer dedicated cover method; fallback to vibrant mid-climax frame)
+    const highlightTime = Math.min(Math.max(1.5, totalDuration * 0.62), Math.max(1.5, totalDuration - 1.5));
+    const coverDataUrl = await workers[0].page.evaluate(
+      (tSec, q) => {
+        if (typeof window.renderCoverToJpeg === "function") {
+          return window.renderCoverToJpeg(q);
+        }
+        return window.renderFrameToJpeg(tSec, q);
+      },
+      highlightTime,
+      0.94
+    );
     const coverBuf = decodeDataUrlToBuffer(coverDataUrl);
     fs.writeFileSync(THUMB_OUT, coverBuf);
     log(`Saved thumbnail: ${THUMB_OUT} (${(coverBuf.length / 1024).toFixed(1)} KB)`);
@@ -246,9 +277,9 @@ async function main() {
       "-pix_fmt",
       "yuv420p",
       "-crf",
-      "20",
+      "18",
       "-preset",
-      "veryfast",
+      "medium",
       "-movflags",
       "+faststart",
       "-c:a",
