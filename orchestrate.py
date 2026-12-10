@@ -238,7 +238,7 @@ def synthetic_episode(sr_no: str | None = None) -> dict[str, str]:
             "Characters": "fox_cub, sunny_bunny, wise_owl",
             "Setting": "sunny_meadow",
             "Status": "Pending",
-            "Notes": "Warm morning adventure with a woven basket of bright red apples and joyful sharing.",
+            "Notes": "Hook-first morning adventure with a woven basket of bright red apples and joyful sharing.",
             "YouTube_ID": "",
             "YouTube_URL": "",
             "Published_At": "",
@@ -305,7 +305,7 @@ def normalize_character(value: str | None, default: str = "fox_cub") -> str:
         return "little_bear"
     if "owl" in raw or "hoots" in raw:
         return "wise_owl"
-    if "bunny" in raw or "rabbit" in raw or "clover" in raw:
+    if "bunny" in raw or "rabbit" in raw or "clover" in raw or "penny" in raw:
         return "sunny_bunny"
     if "star" in raw or "twinkle" in raw or "spark" in raw:
         return "star_buddy"
@@ -463,7 +463,7 @@ def parse_characters_list(raw_chars: str) -> list[str]:
 
 
 def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
-    """Picture-book 8-scene moral story with rich visual beats, props & companions."""
+    """Hook-first, loop-ready 8-scene picture-book story with rich props & companions."""
     title = episode.get("Title") or "Pip the Fox and the Basket of Apples"
     moral = episode.get("Moral") or "Sharing sweet treats with friends makes every sunny day brighter"
     series = episode.get("Series") or "WonderTale Classics"
@@ -476,11 +476,11 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
     mentor = chars[2] if len(chars) > 2 else "wise_owl"
 
     hero_names = {
-        "fox_cub": "Pip the fox cub",
-        "little_bear": "Barnaby Bear",
-        "wise_owl": "Ollie the owl",
-        "sunny_bunny": "Clover Bunny",
-        "star_buddy": "Twinkle Star",
+        "fox_cub": "Pip",
+        "little_bear": "Barnaby",
+        "wise_owl": "Ollie",
+        "sunny_bunny": "Clover",
+        "star_buddy": "Twinkle",
     }
     friend_names = {
         "fox_cub": "Pip",
@@ -500,12 +500,6 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
         "magic_woods": "the magic woods",
     }
     place = place_phrases.get(palette, "the sunny meadow")
-    opening_time = {
-        "sunny_meadow": "One bright morning",
-        "starry_night": "One starry evening",
-        "cozy_cottage": "One cozy afternoon",
-        "magic_woods": "One magical morning",
-    }.get(palette, "One bright morning")
 
     default_prop = infer_prop_cue(episode.get("Notes", ""), palette, f"{title} {moral}", 0)
     short_moral = " ".join(moral.strip().rstrip(".").split()[:9])
@@ -515,30 +509,30 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
     scenes = [
         {
             "sceneIndex": 0,
-            "narration": f"{opening_time} in {place}, {h_name} waved hello!",
+            "narration": f"Look what {h_name} spotted sparkling in {place}!",
             "character_key": hero,
             "secondary_character": friend,
-            "emotion": "happy",
-            "action_preset": "wave_hello",
+            "emotion": "surprised",
+            "action_preset": "peek_wonder",
             "bg_setting": palette,
             "prop_cue": default_prop,
             "camera_motion": "hero_push",
             "mood_tone": "playful",
-            "caption_badge": "MORNING HELLO",
+            "caption_badge": "BIG DISCOVERY",
             "sfx_cue": "POP!",
         },
         {
             "sceneIndex": 1,
-            "narration": "Pip spotted shiny red treats tucked inside a woven basket.",
+            "narration": f"Bright treasures waited right beside {h_name} in the grass.",
             "character_key": hero,
             "secondary_character": "none",
             "emotion": "curious",
-            "action_preset": "peek_wonder",
+            "action_preset": "bounce_talk",
             "bg_setting": palette,
             "prop_cue": default_prop,
             "camera_motion": "zoom_in",
             "mood_tone": "curious",
-            "caption_badge": "SWEET DISCOVERY",
+            "caption_badge": "SHINY TREASURE",
             "sfx_cue": "TWINKLE!",
         },
         {
@@ -552,12 +546,12 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
             "prop_cue": default_prop,
             "camera_motion": "pan_right",
             "mood_tone": "curious",
-            "caption_badge": "FRIEND HOPS IN",
+            "caption_badge": "FRIEND ARRIVES",
             "sfx_cue": "BOING!",
         },
         {
             "sceneIndex": 3,
-            "narration": "At first Pip held the basket tight, wondering what next.",
+            "narration": f"At first {h_name} held on tight, wondering what next.",
             "character_key": hero,
             "secondary_character": friend,
             "emotion": "surprised",
@@ -585,21 +579,21 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
         },
         {
             "sceneIndex": 5,
-            "narration": "Pip pushed the basket forward with a brave, bright grin.",
+            "narration": f"{h_name} smiled wide and shared the treasure fairly.",
             "character_key": hero,
             "secondary_character": friend,
             "emotion": "determined",
-            "action_preset": "bounce_talk",
+            "action_preset": "wave_hello",
             "bg_setting": palette,
             "prop_cue": default_prop,
             "camera_motion": "hero_push",
             "mood_tone": "uplifting",
-            "caption_badge": "SHARING THE BASKET",
+            "caption_badge": "SHARING JOY",
             "sfx_cue": "POP!",
         },
         {
             "sceneIndex": 6,
-            "narration": f"Together they munched and giggled under {place} skies!",
+            "narration": f"Together they laughed and danced under {place} skies!",
             "character_key": friend,
             "secondary_character": hero,
             "emotion": "happy",
@@ -608,12 +602,12 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
             "prop_cue": "picnic_blanket" if default_prop == "apple_basket" else "rainbow_sparkle",
             "camera_motion": "celebrate_sway",
             "mood_tone": "joyful",
-            "caption_badge": "HAPPY TOGETHER",
+            "caption_badge": "JOY TOGETHER",
             "sfx_cue": "TWINKLE!",
         },
         {
             "sceneIndex": 7,
-            "narration": f"Remember little friend: {short_moral.lower()}.",
+            "narration": f"Remember: {short_moral.lower()} — ready to spot more magic?",
             "character_key": hero,
             "secondary_character": friend,
             "emotion": "caring",
@@ -767,7 +761,7 @@ def validate_and_normalize_story(
 
 
 def generate_story_with_gemini(episode: dict[str, str]) -> dict[str, Any]:
-    """Generate story using google-genai (gemini-2.5-flash -> gemini-2.5-flash-lite -> fallback)."""
+    """Generate story using google-genai with active Gemini models + deterministic fallback."""
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
         log("No GEMINI_API_KEY set; using deterministic picture-book story builder.")
@@ -795,22 +789,24 @@ Episode Brief:
 - Notes: {episode.get('Notes', '')}
 
 STORYTELLING & VISUAL DIRECTION RULES:
-1. Build a vivid 8-scene picture-book arc (7 to 9 scenes allowed):
-   - Scene 0: Warm hook introducing the setting, main hero, and visual prop/motif.
+1. Hook immediately in Scene 0 with an exciting visual moment/prop/question (no slow throat-clearing intro).
+2. Build a vivid 8-scene picture-book arc (7 to 9 scenes allowed):
+   - Scene 0: Instant hook introducing the setting, main hero, and visual prop/motif.
    - Scenes 1-2: Tactile discovery & a friend/companion joining the scene with clear visual action.
    - Scenes 3-5: A gentle conflict/choice/challenge involving concrete props and emotional growth.
-   - Scenes 6-7: Warm sharing/resolution/climax followed by a clear, kid-friendly moral takeaway.
-2. Every scene MUST describe concrete visual props, actions, and character reactions mentioned in the
+   - Scenes 6-7: Warm sharing/resolution/climax followed by a clear, kid-friendly moral takeaway
+     that loops naturally back toward the opening hook.
+3. Every scene MUST describe concrete visual props, actions, and character reactions mentioned in the
    narration (for example: if apples or a basket are in the story, include "apple_basket" in prop_cue
    and describe the basket/apples visually in narration).
-3. Return ONLY valid JSON with exact top-level keys:
+4. Return ONLY valid JSON with exact top-level keys:
    "title", "moral", "theme_palette", "scenes", "youtube_title", "youtube_description", "tags"
-4. "theme_palette" MUST be one of:
+5. "theme_palette" MUST be one of:
    "sunny_meadow", "starry_night", "cozy_cottage", "magic_woods"
-5. Total spoken words across all scenes MUST be between 85 and 115 words.
+6. Total spoken words across all scenes MUST be between 85 and 115 words.
    Each scene "narration" MUST be 8 to 12 words max (spoken narration only, no stage directions,
    no asterisks, no emojis).
-6. Each scene object MUST contain exact keys:
+7. Each scene object MUST contain exact keys:
    - "sceneIndex": integer starting at 0
    - "narration": string (8-12 words)
    - "character_key": one of "fox_cub", "little_bear", "wise_owl", "sunny_bunny", "star_buddy"
@@ -823,11 +819,11 @@ STORYTELLING & VISUAL DIRECTION RULES:
    - "mood_tone": one of "playful", "curious", "tender", "uplifting", "joyful"
    - "caption_badge": 2 to 4 UPPERCASE words summarizing the beat
    - "sfx_cue": one of "CHIME!", "BOING!", "TWINKLE!", "POP!", or "" (use 3-4 cues at key beats)
-7. "youtube_title" <= 95 chars with #Shorts; "youtube_description" warm family-friendly summary +
+8. "youtube_title" <= 95 chars with #Shorts; "youtube_description" warm family-friendly summary +
    moral + hashtags; "tags" array of 6-10 clean tags.
 """.strip()
 
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
         try:
             log(f"Generating directed story script with {model_name}...")
             response = client.models.generate_content(
@@ -921,9 +917,9 @@ def validate_outputs() -> dict[str, Any]:
 
 
 def build_youtube_client() -> Any:
-    client_id = os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
-    client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
-    refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
+    client_id = (os.environ.get("YOUTUBE_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("YOUTUBE_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("YOUTUBE_REFRESH_TOKEN") or os.environ.get("GOOGLE_REFRESH_TOKEN") or "").strip()
     if not (client_id and client_secret and refresh_token):
         raise RuntimeError(
             "Missing YouTube OAuth env vars (YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN)."
@@ -1157,6 +1153,19 @@ def append_published_record(record: dict[str, Any]) -> None:
     log(f"Appended published record to {PUBLISHED_PATH.name}")
 
 
+def is_manual_or_unlimited_run(args: argparse.Namespace) -> bool:
+    """Return True when run is manual/explicit so daily auto-cap does not block uploads."""
+    if args.sr_no is not None and str(args.sr_no).strip() != "":
+        return True
+    if os.environ.get("UNLIMITED_UPLOADS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.environ.get("MANUAL_RUN", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.environ.get("GITHUB_EVENT_NAME", "").strip().lower() == "workflow_dispatch":
+        return True
+    return False
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="WonderTale Kids YouTube Shorts orchestrator")
     parser.add_argument("--sr-no", default=None, help="Specific episode Sr. No. to process")
@@ -1196,9 +1205,10 @@ def main() -> int:
     dry_run = bool(args.dry_run or use_synthetic)
     privacy_status = args.privacy_status.strip().lower()
 
+    # No daily cap in 'private' mode or on manual/explicit runs; apply cap only to scheduled live runs.
     max_per_day_raw = os.environ.get("MAX_SHORTS_PER_DAY", str(DEFAULT_MAX_SHORTS_PER_DAY)).strip()
     max_per_day = int(max_per_day_raw) if max_per_day_raw.isdigit() else DEFAULT_MAX_SHORTS_PER_DAY
-    if not dry_run and privacy_status != "private" and not args.sr_no and max_per_day > 0:
+    if not dry_run and privacy_status != "private" and not is_manual_or_unlimited_run(args) and max_per_day > 0:
         published_today = count_published_today()
         if published_today >= max_per_day:
             log(f"Daily cap reached ({published_today}/{max_per_day} published today UTC); skipping run.")
@@ -1240,7 +1250,11 @@ def main() -> int:
     validate_outputs()
 
     if dry_run or privacy_status == "private":
-        reason = "offline-smoke" if offline_smoke else ("synthetic" if args.synthetic else ("dry-run" if args.dry_run else "privacy_status=private"))
+        reason = (
+            "offline-smoke"
+            if offline_smoke
+            else ("synthetic" if args.synthetic else ("dry-run" if args.dry_run else "privacy_status=private"))
+        )
         log(f"Skipping YouTube upload & Sheet update ({reason}). Artifacts ready in output/.")
         return 0
 
