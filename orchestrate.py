@@ -2,10 +2,11 @@
 """WonderTale Kids — Automated YouTube Shorts Orchestrator.
 
 Reads episode prompts from Google Sheets (or synthetic/placeholder inputs),
-generates child-safe animated moral stories via Gemini (with deterministic
-fallback), renders voice + soundtrack via voice.py, renders 9:16 canvas frames
-to MP4 + thumbnail via render.mjs, verifies target YouTube channel ownership,
-and publishes to YouTube Data API v3 + series playlist + Google Sheet.
+directs child-safe animated moral stories via Gemini (with deterministic
+picture-book fallback), renders voice + soundtrack via voice.py, renders
+9:16 canvas frames to MP4 + thumbnail via render.mjs, verifies target
+YouTube channel ownership, and publishes to YouTube Data API v3 + series
+playlist + Google Sheet.
 """
 
 from __future__ import annotations
@@ -53,6 +54,18 @@ VALID_CHARACTERS = ("fox_cub", "little_bear", "wise_owl", "sunny_bunny", "star_b
 VALID_EMOTIONS = ("happy", "curious", "surprised", "determined", "caring")
 VALID_ACTIONS = ("bounce_talk", "hop_in", "wave_hello", "peek_wonder", "celebrate")
 VALID_SFX = ("CHIME!", "BOING!", "TWINKLE!", "POP!", "")
+VALID_PROPS = (
+    "none",
+    "apple_basket",
+    "golden_acorn",
+    "glowing_sprout",
+    "twinkling_star",
+    "picnic_blanket",
+    "lantern_glow",
+    "rainbow_sparkle",
+)
+VALID_CAMERA_MOTIONS = ("hero_push", "gentle_drift", "zoom_in", "pan_right", "celebrate_sway")
+VALID_MOODS = ("playful", "curious", "tender", "uplifting", "joyful")
 
 SHEET_COLUMNS = [
     "Sr. No.",
@@ -113,13 +126,10 @@ def normalize_header(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", name.strip().lower())
 
 
-def fetch_sheet_episode(
-    sr_no: str | None,
-) -> tuple[dict[str, str], dict[str, Any]]:
-    """Read Google Sheet and select target episode row + writeback metadata."""
+def load_sheet_rows() -> tuple[list[tuple[int, dict[str, str]]], dict[str, Any]] | None:
     sheet_id = os.environ.get("SHORTS_SHEET_ID", "").strip()
     if not sheet_id:
-        raise RuntimeError("Missing SHORTS_SHEET_ID environment variable.")
+        return None
 
     creds = load_service_account_credentials()
     sheets = build("sheets", "v4", credentials=creds, cache_discovery=False)
@@ -139,7 +149,6 @@ def fetch_sheet_episode(
     for idx, h in enumerate(headers):
         header_map[normalize_header(str(h))] = idx
 
-    # Build canonical column index lookup with A-K positional fallback.
     col_indices: dict[str, int] = {}
     for pos, col_name in enumerate(SHEET_COLUMNS):
         norm = normalize_header(col_name)
@@ -156,6 +165,28 @@ def fetch_sheet_episode(
 
     if not parsed_rows:
         raise RuntimeError("No non-empty episode rows found in Google Sheet.")
+
+    sheet_ctx = {
+        "service": sheets,
+        "spreadsheet_id": sheet_id,
+        "tab_name": tab_name,
+        "col_indices": col_indices,
+    }
+    return parsed_rows, sheet_ctx
+
+
+def fetch_sheet_episode(
+    sr_no: str | None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Read Google Sheet and select target episode row + writeback metadata."""
+    sheet_id = os.environ.get("SHORTS_SHEET_ID", "").strip()
+    if not sheet_id:
+        raise RuntimeError("Missing SHORTS_SHEET_ID environment variable.")
+
+    loaded = load_sheet_rows()
+    if loaded is None:
+        raise RuntimeError("Missing SHORTS_SHEET_ID environment variable.")
+    parsed_rows, base_ctx = loaded
 
     chosen_row_num = -1
     chosen_row: dict[str, str] | None = None
@@ -191,13 +222,8 @@ def fetch_sheet_episode(
         if chosen_row is None:
             raise RuntimeError("All episodes in Google Sheet are already Published or skipped.")
 
-    sheet_ctx = {
-        "service": sheets,
-        "spreadsheet_id": sheet_id,
-        "tab_name": tab_name,
-        "row_num": chosen_row_num,
-        "col_indices": col_indices,
-    }
+    sheet_ctx = dict(base_ctx)
+    sheet_ctx["row_num"] = chosen_row_num
     return chosen_row, sheet_ctx
 
 
@@ -207,12 +233,12 @@ def synthetic_episode(sr_no: str | None = None) -> dict[str, str]:
         {
             "Sr. No.": "1",
             "Series": "Meadow Tales",
-            "Title": "Pip the Fox and the Golden Acorn",
-            "Moral": "Sharing kindness brings more joy than keeping everything for yourself",
+            "Title": "Pip the Fox and the Basket of Apples",
+            "Moral": "Sharing sweet treats with friends makes every sunny day twice as joyful",
             "Characters": "fox_cub, sunny_bunny, wise_owl",
             "Setting": "sunny_meadow",
             "Status": "Pending",
-            "Notes": "Warm morning adventure about sharing snacks after a windy picnic.",
+            "Notes": "Warm morning adventure with a woven basket of bright red apples and joyful sharing.",
             "YouTube_ID": "",
             "YouTube_URL": "",
             "Published_At": "",
@@ -335,12 +361,62 @@ def normalize_sfx(value: str | None) -> str:
     return raw if raw in VALID_SFX else ""
 
 
+def infer_prop_cue(value: str | None, palette: str, narration: str, scene_idx: int) -> str:
+    raw = (value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in VALID_PROPS:
+        return raw
+    text = f"{raw} {narration}".lower()
+    if any(k in text for k in ("apple", "basket", "treat", "snack", "berry", "picnic")):
+        return "apple_basket" if scene_idx < 6 else "picnic_blanket"
+    if any(k in text for k in ("acorn", "gold", "treasure", "shiny", "sparkle")):
+        return "golden_acorn"
+    if any(k in text for k in ("seed", "sprout", "grow", "leaf", "leaves", "plant", "flower")):
+        return "glowing_sprout"
+    if any(k in text for k in ("star", "twinkle", "moon", "wish", "night")):
+        return "twinkling_star"
+    if any(k in text for k in ("lantern", "lamp", "cozy", "warm", "cottage")):
+        return "lantern_glow"
+    if scene_idx >= 6:
+        return "rainbow_sparkle"
+    if palette == "starry_night":
+        return "twinkling_star"
+    if palette == "cozy_cottage":
+        return "lantern_glow"
+    if palette == "magic_woods":
+        return "glowing_sprout"
+    return "apple_basket" if scene_idx in (0, 1, 5) else "none"
+
+
+def normalize_camera_motion(value: str | None, scene_idx: int) -> str:
+    raw = (value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in VALID_CAMERA_MOTIONS:
+        return raw
+    cycle = ("hero_push", "zoom_in", "pan_right", "gentle_drift", "celebrate_sway")
+    return cycle[scene_idx % len(cycle)]
+
+
+def normalize_mood_tone(value: str | None, emotion: str, scene_idx: int) -> str:
+    raw = (value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in VALID_MOODS:
+        return raw
+    if scene_idx >= 6:
+        return "joyful"
+    mapping = {
+        "happy": "playful",
+        "curious": "curious",
+        "surprised": "playful",
+        "determined": "uplifting",
+        "caring": "tender",
+    }
+    return mapping.get(emotion, "playful")
+
+
 def normalize_caption_badge(value: str | None, fallback: str = "STORY TIME") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9\s'!]", "", (value or "")).strip().upper()
     words = [w for w in cleaned.split() if w]
     if len(words) < 2:
         words = fallback.upper().split()
-    return " ".join(words[:5])
+    return " ".join(words[:4])
 
 
 def clean_narration(text: str) -> str:
@@ -351,10 +427,10 @@ def clean_narration(text: str) -> str:
 
 
 def enforce_word_budget(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep narration punchy (~10-12 words max per scene, ~85-115 total words)."""
+    """Keep narration punchy (~8-12 words per scene, ~85-115 total words)."""
     for idx, scene in enumerate(scenes):
         words = clean_narration(scene["narration"]).split()
-        if len(words) > 13:
+        if len(words) > 12:
             trimmed = words[:12]
             last = trimmed[-1].rstrip(",;:")
             if last and last[-1] not in ".!?":
@@ -387,9 +463,9 @@ def parse_characters_list(raw_chars: str) -> list[str]:
 
 
 def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
-    """Deterministic child-safe 8-scene moral story generator (~95-105 words)."""
-    title = episode.get("Title") or "Pip the Fox and the Golden Acorn"
-    moral = episode.get("Moral") or "Sharing kindness makes every adventure brighter for everyone"
+    """Picture-book 8-scene moral story with rich visual beats, props & companions."""
+    title = episode.get("Title") or "Pip the Fox and the Basket of Apples"
+    moral = episode.get("Moral") or "Sharing sweet treats with friends makes every sunny day brighter"
     series = episode.get("Series") or "WonderTale Classics"
     setting_raw = episode.get("Setting") or "sunny_meadow"
     palette = normalize_palette(setting_raw, title)
@@ -400,14 +476,14 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
     mentor = chars[2] if len(chars) > 2 else "wise_owl"
 
     hero_names = {
-        "fox_cub": "Pip the little fox",
+        "fox_cub": "Pip the fox cub",
         "little_bear": "Barnaby Bear",
-        "wise_owl": "Ollie the wise owl",
+        "wise_owl": "Ollie the owl",
         "sunny_bunny": "Clover Bunny",
-        "star_buddy": "Twinkle the little star",
+        "star_buddy": "Twinkle Star",
     }
     friend_names = {
-        "fox_cub": "Pip Fox",
+        "fox_cub": "Pip",
         "little_bear": "Barnaby",
         "wise_owl": "Wise Owl",
         "sunny_bunny": "Clover Bunny",
@@ -415,22 +491,23 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
     }
 
     h_name = hero_names.get(hero, "Pip")
-    f_name = friend_names.get(friend, "Clover")
+    f_name = friend_names.get(friend, "Clover Bunny")
     m_name = friend_names.get(mentor, "Wise Owl")
     place_phrases = {
         "sunny_meadow": "the sunny meadow",
         "starry_night": "the starry hill",
-        "cozy_cottage": "the acorn cottage",
+        "cozy_cottage": "the cozy cottage",
         "magic_woods": "the magic woods",
     }
     place = place_phrases.get(palette, "the sunny meadow")
     opening_time = {
-        "sunny_meadow": "One sunny morning",
+        "sunny_meadow": "One bright morning",
         "starry_night": "One starry evening",
         "cozy_cottage": "One cozy afternoon",
         "magic_woods": "One magical morning",
-    }.get(palette, "One sunny morning")
+    }.get(palette, "One bright morning")
 
+    default_prop = infer_prop_cue(episode.get("Notes", ""), palette, f"{title} {moral}", 0)
     short_moral = " ".join(moral.strip().rstrip(".").split()[:9])
     if not short_moral:
         short_moral = "kindness shared with friends multiplies every smile"
@@ -440,80 +517,112 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
             "sceneIndex": 0,
             "narration": f"{opening_time} in {place}, {h_name} waved hello!",
             "character_key": hero,
+            "secondary_character": friend,
             "emotion": "happy",
             "action_preset": "wave_hello",
             "bg_setting": palette,
-            "caption_badge": "MEET OUR HERO",
+            "prop_cue": default_prop,
+            "camera_motion": "hero_push",
+            "mood_tone": "playful",
+            "caption_badge": "MORNING HELLO",
             "sfx_cue": "POP!",
         },
         {
             "sceneIndex": 1,
-            "narration": "Something bright and golden sparkled beneath the soft green leaves.",
+            "narration": "Pip spotted shiny red treats tucked inside a woven basket.",
             "character_key": hero,
+            "secondary_character": "none",
             "emotion": "curious",
             "action_preset": "peek_wonder",
             "bg_setting": palette,
-            "caption_badge": "A SHINY SURPRISE",
+            "prop_cue": default_prop,
+            "camera_motion": "zoom_in",
+            "mood_tone": "curious",
+            "caption_badge": "SWEET DISCOVERY",
             "sfx_cue": "TWINKLE!",
         },
         {
             "sceneIndex": 2,
-            "narration": f"Just then, {f_name} hopped closer with a worried little sigh.",
+            "narration": f"Soon {f_name} hopped right over with wide, hopeful eyes.",
             "character_key": friend,
+            "secondary_character": hero,
             "emotion": "curious",
             "action_preset": "hop_in",
             "bg_setting": palette,
-            "caption_badge": "A FRIEND ARRIVES",
+            "prop_cue": default_prop,
+            "camera_motion": "pan_right",
+            "mood_tone": "curious",
+            "caption_badge": "FRIEND HOPS IN",
             "sfx_cue": "BOING!",
         },
         {
             "sceneIndex": 3,
-            "narration": "Both friends needed the treasure, yet there was only one.",
+            "narration": "At first Pip held the basket tight, wondering what next.",
             "character_key": hero,
+            "secondary_character": friend,
             "emotion": "surprised",
             "action_preset": "bounce_talk",
             "bg_setting": palette,
-            "caption_badge": "A BIG QUESTION",
+            "prop_cue": default_prop,
+            "camera_motion": "gentle_drift",
+            "mood_tone": "curious",
+            "caption_badge": "A BIG CHOICE",
             "sfx_cue": "",
         },
         {
             "sceneIndex": 4,
-            "narration": f"Gentle {m_name} smiled warmly and shared a wise, caring thought.",
+            "narration": f"Softly {m_name} whispered how sharing makes every heart warm.",
             "character_key": mentor,
+            "secondary_character": hero,
             "emotion": "caring",
             "action_preset": "bounce_talk",
             "bg_setting": "cozy_cottage" if palette == "sunny_meadow" else palette,
-            "caption_badge": "WISE ADVICE",
+            "prop_cue": "lantern_glow" if palette != "starry_night" else "twinkling_star",
+            "camera_motion": "zoom_in",
+            "mood_tone": "tender",
+            "caption_badge": "WARM REMINDER",
             "sfx_cue": "CHIME!",
         },
         {
             "sceneIndex": 5,
-            "narration": f"With a bright smile, {h_name} chose to share it fairly.",
+            "narration": "Pip pushed the basket forward with a brave, bright grin.",
             "character_key": hero,
+            "secondary_character": friend,
             "emotion": "determined",
             "action_preset": "bounce_talk",
             "bg_setting": palette,
-            "caption_badge": "A KIND CHOICE",
-            "sfx_cue": "",
+            "prop_cue": default_prop,
+            "camera_motion": "hero_push",
+            "mood_tone": "uplifting",
+            "caption_badge": "SHARING THE BASKET",
+            "sfx_cue": "POP!",
         },
         {
             "sceneIndex": 6,
-            "narration": f"Soon both friends laughed as golden sparkles danced across {place}!",
+            "narration": f"Together they munched and giggled under {place} skies!",
             "character_key": friend,
+            "secondary_character": hero,
             "emotion": "happy",
             "action_preset": "celebrate",
             "bg_setting": palette,
-            "caption_badge": "JOY TOGETHER",
+            "prop_cue": "picnic_blanket" if default_prop == "apple_basket" else "rainbow_sparkle",
+            "camera_motion": "celebrate_sway",
+            "mood_tone": "joyful",
+            "caption_badge": "HAPPY TOGETHER",
             "sfx_cue": "TWINKLE!",
         },
         {
             "sceneIndex": 7,
-            "narration": f"Remember, friend: {short_moral.lower()}.",
+            "narration": f"Remember little friend: {short_moral.lower()}.",
             "character_key": hero,
+            "secondary_character": friend,
             "emotion": "caring",
             "action_preset": "celebrate",
             "bg_setting": palette,
-            "caption_badge": "HEART LESSON",
+            "prop_cue": "rainbow_sparkle",
+            "camera_motion": "gentle_drift",
+            "mood_tone": "uplifting",
+            "caption_badge": "STORY MORAL",
             "sfx_cue": "CHIME!",
         },
     ]
@@ -524,7 +633,7 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
         yt_title = f"{title[:82].rstrip()} #Shorts"
 
     yt_desc = (
-        f"{title} — An animated WonderTale Kids moral story from our {series} collection!\n\n"
+        f"{title} — A joyful animated WonderTale Kids moral story from our {series} collection!\n\n"
         f"Today's Moral: {moral}\n\n"
         "Subscribe to WonderTale Kids (@WonderTaleKidsShorts) for gentle, uplifting bedtime and "
         "moral stories every day.\n\n"
@@ -550,7 +659,7 @@ def build_deterministic_story(episode: dict[str, str]) -> dict[str, Any]:
         "youtube_title": yt_title,
         "youtube_description": yt_desc,
         "tags": tags,
-        "generator": "deterministic_fallback",
+        "generator": "deterministic_picture_book",
     }
 
 
@@ -559,7 +668,7 @@ def validate_and_normalize_story(
     episode: dict[str, str],
     generator_name: str,
 ) -> dict[str, Any]:
-    """Validate LLM story JSON and clamp into strict schema requirements."""
+    """Validate LLM story JSON and clamp into strict schema + visual direction."""
     if not isinstance(raw_story, dict):
         raise ValueError("Story payload is not a JSON object.")
 
@@ -571,28 +680,44 @@ def validate_and_normalize_story(
     moral = str(raw_story.get("moral") or episode.get("Moral") or "Kindness makes every day brighter").strip()
     series = episode.get("Series") or "WonderTale Classics"
     palette = normalize_palette(raw_story.get("theme_palette"), episode.get("Setting", ""))
+    ep_chars = parse_characters_list(episode.get("Characters", ""))
 
     normalized_scenes: list[dict[str, Any]] = []
-    for idx, sc in enumerate(raw_scenes[:9]):
+    for sc in raw_scenes[:9]:
         if not isinstance(sc, dict):
             continue
         narration = clean_narration(str(sc.get("narration", "")))
         if not narration:
             continue
+        idx = len(normalized_scenes)
+        char_key = normalize_character(sc.get("character_key"), default=ep_chars[idx % len(ep_chars)])
+        sec_raw = str(sc.get("secondary_character") or "").strip().lower()
+        if sec_raw in ("none", "null", ""):
+            sec_char = "none"
+        else:
+            candidate_sec = normalize_character(sec_raw, default="")
+            sec_char = candidate_sec if candidate_sec and candidate_sec != char_key else "none"
+
+        emotion = normalize_emotion(sc.get("emotion"))
+        bg_setting = normalize_palette(sc.get("bg_setting"), palette)
+
         normalized_scenes.append(
             {
-                "sceneIndex": len(normalized_scenes),
+                "sceneIndex": idx,
                 "narration": narration,
-                "character_key": normalize_character(sc.get("character_key")),
-                "emotion": normalize_emotion(sc.get("emotion")),
+                "character_key": char_key,
+                "secondary_character": sec_char,
+                "emotion": emotion,
                 "action_preset": normalize_action(sc.get("action_preset")),
-                "bg_setting": normalize_palette(sc.get("bg_setting"), palette),
+                "bg_setting": bg_setting,
+                "prop_cue": infer_prop_cue(sc.get("prop_cue"), bg_setting, narration, idx),
+                "camera_motion": normalize_camera_motion(sc.get("camera_motion"), idx),
+                "mood_tone": normalize_mood_tone(sc.get("mood_tone"), emotion, idx),
                 "caption_badge": normalize_caption_badge(sc.get("caption_badge"), "STORY BEAT"),
                 "sfx_cue": normalize_sfx(sc.get("sfx_cue")),
             }
         )
 
-    # Ensure strictly 7-9 scenes.
     if len(normalized_scenes) < 7:
         raise ValueError(f"Normalized scene count {len(normalized_scenes)} below minimum 7.")
 
@@ -645,20 +770,21 @@ def generate_story_with_gemini(episode: dict[str, str]) -> dict[str, Any]:
     """Generate story using google-genai (gemini-2.5-flash -> gemini-2.5-flash-lite -> fallback)."""
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
-        log("No GEMINI_API_KEY set; using deterministic story builder.")
+        log("No GEMINI_API_KEY set; using deterministic picture-book story builder.")
         return build_deterministic_story(episode)
 
     try:
         from google import genai
         from google.genai import types
     except Exception as exc:
-        log(f"google-genai import failed ({exc}); using deterministic story builder.")
+        log(f"google-genai import failed ({exc}); using deterministic picture-book story builder.")
         return build_deterministic_story(episode)
 
     client = genai.Client(api_key=api_key)
     prompt = f"""
-You are the head children's storybook writer for the US English YouTube Shorts channel "WonderTale Kids" (@WonderTaleKidsShorts).
-Write a warm, gentle, joyful, 100% child-safe animated moral story script suitable for a 36-46 second YouTube Short.
+You are the showrunner, scriptwriter, and visual director for the US English YouTube Shorts channel
+"WonderTale Kids" (@WonderTaleKidsShorts). Create a captivating, picture-book quality, 100%
+child-safe animated moral story suitable for a 36-46 second YouTube Short.
 
 Episode Brief:
 - Series: {episode.get('Series', 'WonderTale Classics')}
@@ -668,39 +794,51 @@ Episode Brief:
 - Suggested Setting: {episode.get('Setting', '')}
 - Notes: {episode.get('Notes', '')}
 
-STRICT STORY & JSON RULES:
-1. Return ONLY valid JSON with exact top-level keys:
+STORYTELLING & VISUAL DIRECTION RULES:
+1. Build a vivid 8-scene picture-book arc (7 to 9 scenes allowed):
+   - Scene 0: Warm hook introducing the setting, main hero, and visual prop/motif.
+   - Scenes 1-2: Tactile discovery & a friend/companion joining the scene with clear visual action.
+   - Scenes 3-5: A gentle conflict/choice/challenge involving concrete props and emotional growth.
+   - Scenes 6-7: Warm sharing/resolution/climax followed by a clear, kid-friendly moral takeaway.
+2. Every scene MUST describe concrete visual props, actions, and character reactions mentioned in the
+   narration (for example: if apples or a basket are in the story, include "apple_basket" in prop_cue
+   and describe the basket/apples visually in narration).
+3. Return ONLY valid JSON with exact top-level keys:
    "title", "moral", "theme_palette", "scenes", "youtube_title", "youtube_description", "tags"
-2. "theme_palette" MUST be one of:
+4. "theme_palette" MUST be one of:
    "sunny_meadow", "starry_night", "cozy_cottage", "magic_woods"
-3. "scenes" MUST contain 7 to 9 scenes (prefer 8 scenes).
-4. Total spoken words across all scenes MUST be between 85 and 115 words.
-   Each individual scene "narration" MUST be 8 to 12 words max (spoken narration only, no stage directions, no asterisks, no emojis).
-5. Each scene object MUST contain exact keys:
+5. Total spoken words across all scenes MUST be between 85 and 115 words.
+   Each scene "narration" MUST be 8 to 12 words max (spoken narration only, no stage directions,
+   no asterisks, no emojis).
+6. Each scene object MUST contain exact keys:
    - "sceneIndex": integer starting at 0
    - "narration": string (8-12 words)
    - "character_key": one of "fox_cub", "little_bear", "wise_owl", "sunny_bunny", "star_buddy"
+   - "secondary_character": one of "none", "fox_cub", "little_bear", "wise_owl", "sunny_bunny", "star_buddy"
    - "emotion": one of "happy", "curious", "surprised", "determined", "caring"
    - "action_preset": one of "bounce_talk", "hop_in", "wave_hello", "peek_wonder", "celebrate"
    - "bg_setting": one of "sunny_meadow", "starry_night", "cozy_cottage", "magic_woods"
-   - "caption_badge": 2 to 5 UPPERCASE words summarizing the beat
-   - "sfx_cue": one of "CHIME!", "BOING!", "TWINKLE!", "POP!", or "" (use 3-4 cues at fun twists/climax)
-6. "youtube_title" <= 95 chars with #Shorts; "youtube_description" warm family-friendly summary + moral + hashtags; "tags" array of 6-10 clean tags.
+   - "prop_cue": one of "none", "apple_basket", "golden_acorn", "glowing_sprout", "twinkling_star", "picnic_blanket", "lantern_glow", "rainbow_sparkle"
+   - "camera_motion": one of "hero_push", "gentle_drift", "zoom_in", "pan_right", "celebrate_sway"
+   - "mood_tone": one of "playful", "curious", "tender", "uplifting", "joyful"
+   - "caption_badge": 2 to 4 UPPERCASE words summarizing the beat
+   - "sfx_cue": one of "CHIME!", "BOING!", "TWINKLE!", "POP!", or "" (use 3-4 cues at key beats)
+7. "youtube_title" <= 95 chars with #Shorts; "youtube_description" warm family-friendly summary +
+   moral + hashtags; "tags" array of 6-10 clean tags.
 """.strip()
 
     for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
         try:
-            log(f"Generating story script with {model_name}...")
+            log(f"Generating directed story script with {model_name}...")
             response = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    temperature=0.75,
+                    temperature=0.72,
                     response_mime_type="application/json",
                 ),
             )
             raw_text = (response.text or "").strip()
-            # Strip markdown code fences if present
             raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE)
             parsed = json.loads(raw_text)
             story = validate_and_normalize_story(parsed, episode, model_name)
@@ -710,7 +848,7 @@ STRICT STORY & JSON RULES:
         except Exception as exc:
             log(f"Gemini model {model_name} failed ({exc}); trying next fallback.")
 
-    log("All Gemini models unavailable; falling back to deterministic story builder.")
+    log("All Gemini models unavailable; falling back to deterministic picture-book story builder.")
     return build_deterministic_story(episode)
 
 
@@ -914,19 +1052,26 @@ def find_or_create_series_playlist(
 
 
 def add_video_to_playlist(youtube: Any, playlist_id: str, video_id: str) -> None:
-    youtube.playlistItems().insert(
-        part="snippet",
-        body={
-            "snippet": {
-                "playlistId": playlist_id,
-                "resourceId": {
-                    "kind": "youtube#video",
-                    "videoId": video_id,
-                },
-            }
-        },
-    ).execute()
-    log(f"Inserted video {video_id} into playlist {playlist_id}")
+    try:
+        youtube.playlistItems().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "playlistId": playlist_id,
+                    "resourceId": {
+                        "kind": "youtube#video",
+                        "videoId": video_id,
+                    },
+                }
+            },
+        ).execute()
+        log(f"Inserted video {video_id} into playlist {playlist_id}")
+    except HttpError as exc:
+        err_text = str(exc)
+        if exc.resp.status == 409 or "alreadyExists" in err_text or "playlistItemDuplicate" in err_text:
+            log(f"Warning: video {video_id} already exists in playlist {playlist_id}; continuing.")
+            return
+        log(f"Warning: playlist insert failed (status={exc.resp.status}): {exc}")
 
 
 def update_google_sheet_published(
@@ -965,21 +1110,37 @@ def update_google_sheet_published(
 
 
 def count_published_today() -> int:
-    """Count entries in published.json published on the current UTC date."""
-    if not PUBLISHED_PATH.is_file():
-        return 0
-    try:
-        records = json.loads(PUBLISHED_PATH.read_text(encoding="utf-8"))
-        if not isinstance(records, list):
-            return 0
-    except json.JSONDecodeError:
-        return 0
+    """Count entries published today UTC across published.json and Google Sheet."""
     today_prefix = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    return sum(
-        1
-        for rec in records
-        if isinstance(rec, dict) and str(rec.get("published_at", "")).startswith(today_prefix)
-    )
+    count = 0
+
+    if PUBLISHED_PATH.is_file():
+        try:
+            records = json.loads(PUBLISHED_PATH.read_text(encoding="utf-8"))
+            if isinstance(records, list):
+                count += sum(
+                    1
+                    for rec in records
+                    if isinstance(rec, dict) and str(rec.get("published_at", "")).startswith(today_prefix)
+                )
+        except json.JSONDecodeError:
+            pass
+
+    try:
+        loaded = load_sheet_rows()
+        if loaded is not None:
+            parsed_rows, _ = loaded
+            sheet_today = sum(
+                1
+                for _, row_data in parsed_rows
+                if row_data.get("Status", "").strip().lower() == "published"
+                and str(row_data.get("Published_At", "")).startswith(today_prefix)
+            )
+            count = max(count, sheet_today)
+    except Exception:
+        pass
+
+    return count
 
 
 def append_published_record(record: dict[str, Any]) -> None:
