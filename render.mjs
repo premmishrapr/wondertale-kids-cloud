@@ -40,9 +40,11 @@ function parseCliArgs(argv) {
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--workers" && argv[i + 1]) {
-      args.workers = Number(argv[++i]);
+      const parsed = Number(argv[++i]);
+      if (Number.isFinite(parsed) && parsed > 0) args.workers = Math.round(parsed);
     } else if (a === "--quality" && argv[i + 1]) {
-      args.quality = Number(argv[++i]);
+      const parsed = Number(argv[++i]);
+      if (Number.isFinite(parsed)) args.quality = parsed;
     }
   }
   return args;
@@ -124,7 +126,11 @@ function decodeDataUrlToBuffer(dataUrl) {
   }
   const commaIdx = dataUrl.indexOf(",");
   const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  return Buffer.from(b64, "base64");
+  const buf = Buffer.from(b64, "base64");
+  if (!buf.length) {
+    throw new Error("Decoded frame buffer is empty.");
+  }
+  return buf;
 }
 
 async function createWorker(executablePath, compositorUrl, config) {
@@ -163,6 +169,9 @@ async function createWorker(executablePath, compositorUrl, config) {
 }
 
 async function writeChunk(stream, buffer) {
+  if (stream.destroyed || stream.writableEnded) {
+    throw new Error("FFmpeg stdin stream closed unexpectedly.");
+  }
   if (!stream.write(buffer)) {
     await once(stream, "drain");
   }
@@ -195,7 +204,7 @@ async function main() {
 
   const cpuCount = os.cpus()?.length || 2;
   const envWorkers = Number(process.env.RENDER_WORKERS || 0);
-  const requestedWorkers = cli.workers || envWorkers || (cpuCount >= 4 ? 3 : 2);
+  const requestedWorkers = cli.workers || (Number.isFinite(envWorkers) && envWorkers > 0 ? Math.round(envWorkers) : 0) || (cpuCount >= 4 ? 3 : 2);
   const numWorkers = Math.max(1, Math.min(4, requestedWorkers));
 
   const executablePath = detectChromeExecutable();
@@ -232,7 +241,6 @@ async function main() {
     );
     workers.push(...launched);
 
-    // Render cover thumbnail (prefer dedicated cover method; fallback to vibrant mid-climax frame)
     const highlightTime = Math.min(Math.max(1.5, totalDuration * 0.62), Math.max(1.5, totalDuration - 1.5));
     const coverDataUrl = await workers[0].page.evaluate(
       (tSec, q) => {
@@ -248,7 +256,6 @@ async function main() {
     fs.writeFileSync(THUMB_OUT, coverBuf);
     log(`Saved thumbnail: ${THUMB_OUT} (${(coverBuf.length / 1024).toFixed(1)} KB)`);
 
-    // Spawn FFmpeg video + audio muxer receiving MJPEG stream on stdin
     const ffmpegArgs = [
       "-y",
       "-hide_banner",
@@ -297,20 +304,27 @@ async function main() {
       ffmpegStderr += chunk.toString();
     });
 
+    let ffmpegFailed = false;
     const ffmpegExitPromise = new Promise((resolve, reject) => {
-      ffmpegProc.on("error", reject);
+      ffmpegProc.on("error", (err) => {
+        ffmpegFailed = true;
+        reject(err);
+      });
       ffmpegProc.on("close", (code) => {
         if (code === 0) resolve();
-        else reject(new Error(`FFmpeg exited with code ${code}: ${ffmpegStderr.trim()}`));
+        else {
+          ffmpegFailed = true;
+          reject(new Error(`FFmpeg exited with code ${code}: ${ffmpegStderr.trim()}`));
+        }
       });
     });
 
-    // Render frames in parallel ordered batches across workers and stream to ffmpeg stdin
     const batchSize = numWorkers * 2;
     const logStep = Math.max(1, Math.floor(totalFrames / 10));
     let nextReport = logStep;
 
     for (let baseIdx = 0; baseIdx < totalFrames; baseIdx += batchSize) {
+      if (ffmpegFailed) break;
       const count = Math.min(batchSize, totalFrames - baseIdx);
       const batchPromises = [];
       for (let offset = 0; offset < count; offset++) {
@@ -338,7 +352,9 @@ async function main() {
       }
     }
 
-    ffmpegProc.stdin.end();
+    if (!ffmpegProc.stdin.writableEnded && !ffmpegProc.stdin.destroyed) {
+      ffmpegProc.stdin.end();
+    }
     await ffmpegExitPromise;
 
     const videoStats = fs.statSync(VIDEO_OUT);
