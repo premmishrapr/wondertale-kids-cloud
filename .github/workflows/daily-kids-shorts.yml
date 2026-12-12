@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       privacy_status:
-        description: "YouTube video privacy status ('private' skips upload; unlimited runs allowed)"
+        description: "YouTube video privacy status (public, unlisted, or private)"
         required: false
         type: choice
         options:
@@ -97,6 +97,7 @@ jobs:
           MAX_SHORTS_PER_DAY: "2"
           MANUAL_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
           UNLIMITED_UPLOADS: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
           PRIVACY_STATUS: ${{ github.event.inputs.privacy_status || 'public' }}
         run: |
           ARGS=()
@@ -127,8 +128,7 @@ jobs:
       - name: Commit published history
         if: >-
           success() &&
-          github.event.inputs.dry_run != 'true' &&
-          github.event.inputs.privacy_status != 'private'
+          github.event.inputs.dry_run != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

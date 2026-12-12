@@ -1173,7 +1173,7 @@ def find_or_create_series_playlist(
                 "defaultLanguage": "en",
             },
             "status": {
-                "privacyStatus": privacy_status if privacy_status in ("public", "unlisted") else "public",
+                "privacyStatus": privacy_status if privacy_status in ("public", "unlisted", "private") else "public",
             },
         },
     ).execute()
@@ -1291,8 +1291,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--privacy-status",
         choices=["public", "unlisted", "private"],
-        default=os.environ.get("PRIVACY_STATUS") or os.environ.get("YOUTUBE_PRIVACY_STATUS") or "public",
-        help="YouTube upload privacy status (private skips upload like dry-run)",
+        default=(os.environ.get("PRIVACY_STATUS") or os.environ.get("YOUTUBE_PRIVACY_STATUS") or "public").strip().lower(),
+        help="YouTube upload privacy status (public, unlisted, or private)",
     )
     return parser.parse_args()
 
@@ -1305,12 +1305,13 @@ def main() -> int:
 
     offline_smoke = bool(args.offline_smoke)
     use_synthetic = bool(args.synthetic or offline_smoke)
-    dry_run = bool(args.dry_run or use_synthetic)
+    env_dry_run = is_truthy(os.environ.get("DRY_RUN", "false"))
+    dry_run = bool(args.dry_run or env_dry_run or use_synthetic)
     privacy_status = args.privacy_status.strip().lower()
 
     max_per_day_raw = os.environ.get("MAX_SHORTS_PER_DAY", str(DEFAULT_MAX_SHORTS_PER_DAY)).strip()
     max_per_day = int(max_per_day_raw) if max_per_day_raw.isdigit() else DEFAULT_MAX_SHORTS_PER_DAY
-    if not dry_run and privacy_status != "private" and not is_manual_or_unlimited_run(args) and max_per_day > 0:
+    if not dry_run and not is_manual_or_unlimited_run(args) and max_per_day > 0:
         published_today = count_published_today()
         if published_today >= max_per_day:
             log(f"Daily cap reached ({published_today}/{max_per_day} published today UTC); skipping run.")
@@ -1332,7 +1333,7 @@ def main() -> int:
             else:
                 raise
 
-    if not dry_run and privacy_status != "private":
+    if not dry_run:
         dup_before = find_duplicate_published(episode.get("Sr. No."), episode.get("Title"))
         if dup_before is not None:
             log(
@@ -1389,8 +1390,12 @@ def main() -> int:
     run_subprocess(["node", str(ROOT_DIR / "render.mjs")], "render.mjs")
     validate_outputs()
 
-    if dry_run or privacy_status == "private":
-        reason = "offline-smoke" if offline_smoke else ("synthetic" if args.synthetic else ("dry-run" if args.dry_run else "privacy_status=private"))
+    if dry_run:
+        reason = (
+            "offline-smoke"
+            if offline_smoke
+            else ("synthetic" if args.synthetic else ("placeholder" if args.allow_placeholder and sheet_ctx is None else "DRY_RUN=true"))
+        )
         log(f"Skipping YouTube upload & Sheet update ({reason}). Artifacts ready in output/.")
         return 0
 
