@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -67,6 +68,9 @@ MIN_JPEG_BYTES = 4096
 DEFAULT_COOLDOWN_SEC = 47.0
 MAX_COOLDOWN_SEC = 75.0
 RATE_LIMIT_COOLDOWN_SEC = 47.0
+DEFAULT_MAX_UNIQUE_AI_SHOTS = 4
+SHOT_WIDTH = 768
+SHOT_HEIGHT = 1344
 
 
 def log(msg: str) -> None:
@@ -260,7 +264,7 @@ def render_fallback_storybook_jpeg(out_path: Path, shot_idx: int, palette: str) 
     validate_jpeg_file(out_path)
 
 
-def _parse_retry_after(err: urllib.error.HTTPError, default_wait: float) -> float:
+def _parse_retry_after(err: urllib.error.HTTPError, body: str, default_wait: float) -> float:
     """Extract wait seconds from Retry-After header or Pollinations error payload."""
     try:
         ra = err.headers.get("Retry-After") if err.headers else None
@@ -268,13 +272,9 @@ def _parse_retry_after(err: urllib.error.HTTPError, default_wait: float) -> floa
             return max(3.0, min(90.0, float(ra)))
     except ValueError:
         pass
-    try:
-        body = err.read().decode("utf-8", "replace")
-        m = re.search(r"Retry after\s+(\d+(?:\.\d+)?)\s*s", body, flags=re.IGNORECASE)
-        if m:
-            return max(3.0, min(90.0, float(m.group(1))))
-    except Exception:
-        pass
+    m = re.search(r"Retry after\s+(\d+(?:\.\d+)?)\s*s", body or "", flags=re.IGNORECASE)
+    if m:
+        return max(3.0, min(90.0, float(m.group(1))))
     return default_wait
 
 
@@ -297,7 +297,7 @@ def fetch_pollinations_shot(
     rate_state: dict[str, float],
     timeout_sec: int = 90,
 ) -> str:
-    """Fetch a 1080x1920 3D storybook JPEG from Pollinations.ai (flux -> turbo fallback)."""
+    """Fetch a 768x1344 9:16 3D storybook JPEG from Pollinations.ai (flux -> turbo fallback)."""
     encoded = urllib.parse.quote(prompt, safe="")
     models_and_retries = [
         ("flux", 3, timeout_sec),
@@ -318,7 +318,7 @@ def fetch_pollinations_shot(
             _wait_cooldown(rate_state, has_api_key)
             url = (
                 f"https://image.pollinations.ai/prompt/{encoded}"
-                f"?width=1080&height=1920&model={model}&nologo=true&seed={seed}"
+                f"?width={SHOT_WIDTH}&height={SHOT_HEIGHT}&model={model}&nologo=true&seed={seed}"
             )
             req = urllib.request.Request(url, headers=headers)
             rate_state["next_ts"] = time.monotonic() + rate_state["cooldown"]
@@ -336,8 +336,31 @@ def fetch_pollinations_shot(
                 return model
             except urllib.error.HTTPError as exc:
                 last_err = exc
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", "replace")
+                except Exception:
+                    pass
                 if exc.code in (429, 402):
-                    wait_s = _parse_retry_after(exc, max(RATE_LIMIT_COOLDOWN_SEC, 25.0 * attempt)) + 3.0
+                    has_retry_hint = bool(
+                        (exc.headers and exc.headers.get("Retry-After"))
+                        or re.search(r"Retry after\s+\d+", err_body, flags=re.IGNORECASE)
+                    )
+                    if exc.code == 402 and not has_retry_hint:
+                        if attempt >= 2:
+                            log(
+                                f"HTTP 402 hard limit on {out_path.name} ({model}); "
+                                "stopping further retries for this model."
+                            )
+                            break
+                        wait_s = 5.0
+                        rate_state["next_ts"] = time.monotonic() + wait_s
+                        log(
+                            f"HTTP 402 without Retry-After on {out_path.name} ({model}, attempt {attempt}/{attempts}); "
+                            "trying fallback quickly in 5s..."
+                        )
+                        continue
+                    wait_s = _parse_retry_after(exc, err_body, max(RATE_LIMIT_COOLDOWN_SEC, 25.0 * attempt)) + 3.0
                     rate_state["cooldown"] = min(MAX_COOLDOWN_SEC, max(rate_state["cooldown"], wait_s))
                     rate_state["next_ts"] = time.monotonic() + wait_s
                     log(
@@ -345,7 +368,7 @@ def fetch_pollinations_shot(
                         f"cooling down {wait_s:.0f}s..."
                     )
                 elif exc.code in (500, 502, 503, 504):
-                    wait_s = _parse_retry_after(exc, min(MAX_COOLDOWN_SEC, 18.0 * attempt))
+                    wait_s = _parse_retry_after(exc, err_body, min(MAX_COOLDOWN_SEC, 18.0 * attempt))
                     rate_state["next_ts"] = time.monotonic() + wait_s
                     log(
                         f"HTTP {exc.code} server busy on {out_path.name} ({model}, attempt {attempt}/{attempts}); "
@@ -368,13 +391,33 @@ def fetch_pollinations_shot(
     raise RuntimeError(f"All Pollinations flux & turbo attempts failed for {out_path.name}: {last_err}")
 
 
+def _resolve_max_unique_shots(total_shots: int) -> int:
+    raw = os.environ.get("MAX_UNIQUE_AI_SHOTS", str(DEFAULT_MAX_UNIQUE_AI_SHOTS)).strip()
+    try:
+        parsed = int(raw) if raw else DEFAULT_MAX_UNIQUE_AI_SHOTS
+    except ValueError:
+        parsed = DEFAULT_MAX_UNIQUE_AI_SHOTS
+    return max(1, min(total_shots, parsed))
+
+
+def _pick_closest_saved_shot(
+    saved_shots: list[dict[str, Any]],
+    target_idx: int,
+    cycle_mode: bool = False,
+) -> dict[str, Any]:
+    """Select an already-saved shot to reuse (cycling cleanly or closest index)."""
+    if cycle_mode:
+        return saved_shots[target_idx % len(saved_shots)]
+    return min(saved_shots, key=lambda item: (abs(int(item["shot_index"]) - target_idx), int(item["shot_index"])))
+
+
 def generate_storybook_shots(
     script_path: Path = DEFAULT_SCRIPT_PATH,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
     shots_dir: Path = DEFAULT_SHOTS_DIR,
     allow_fallback: bool = False,
 ) -> dict[str, Any]:
-    """Generate shot_0.jpg..shot_{N-1}.jpg and write data/assets_manifest.json."""
+    """Generate shot_0.jpg..shot_{N-1}.jpg (capping unique API calls) and write data/assets_manifest.json."""
     if not script_path.is_file():
         raise FileNotFoundError(f"Missing script.json at {script_path}")
 
@@ -403,8 +446,16 @@ def generate_storybook_shots(
     base_cooldown = float(env_cooldown) if env_cooldown else DEFAULT_COOLDOWN_SEC
     rate_state = {"next_ts": 0.0, "cooldown": max(0.0, base_cooldown)}
 
+    max_unique_shots = _resolve_max_unique_shots(len(raw_scenes))
+    log(
+        f"Episode has {len(raw_scenes)} shots; capping unique Pollinations requests at "
+        f"MAX_UNIQUE_AI_SHOTS={max_unique_shots} ({SHOT_WIDTH}x{SHOT_HEIGHT})."
+    )
+
     shot_scenes: list[dict[str, Any]] = []
+    saved_unique_shots: list[dict[str, Any]] = []
     char_shot_paths: dict[str, list[str]] = {}
+    pollinations_quota_hit = False
 
     for idx, shot in enumerate(raw_scenes):
         prompt = build_shot_prompt(script_data, shot, idx)
@@ -413,33 +464,59 @@ def generate_storybook_shots(
         char_key = str(shot.get("character_key") or "fox_cub").strip()
         bg_setting = str(shot.get("bg_setting") or palette).strip()
 
-        log(f"Generating {out_path.name} ({idx + 1}/{len(raw_scenes)}, char={char_key}, setting={bg_setting})...")
-        try:
-            model_used = fetch_pollinations_shot(prompt, seed, out_path, rate_state)
-        except Exception as exc:
-            if not allow_fallback:
-                raise
-            log(f"WARN Pollinations unavailable ({exc}); generating offline fallback for {out_path.name}")
-            render_fallback_storybook_jpeg(out_path, idx, bg_setting)
-            model_used = "offline-fallback"
+        if idx >= max_unique_shots and saved_unique_shots:
+            donor = _pick_closest_saved_shot(saved_unique_shots, idx, cycle_mode=True)
+            donor_path = Path(donor["image_path"])
+            shutil.copyfile(donor_path, out_path)
+            model_used = f"cycled:{donor_path.name}"
+            log(f"Shot {idx + 1}/{len(raw_scenes)}: reusing {donor_path.name} -> {out_path.name} (cap={max_unique_shots})")
+        elif pollinations_quota_hit and saved_unique_shots:
+            donor = _pick_closest_saved_shot(saved_unique_shots, idx, cycle_mode=True)
+            donor_path = Path(donor["image_path"])
+            shutil.copyfile(donor_path, out_path)
+            model_used = f"reused-402:{donor_path.name}"
+            log(f"WARN Quota exhausted earlier; reusing {donor_path.name} -> {out_path.name}")
+        else:
+            log(f"Generating {out_path.name} ({idx + 1}/{len(raw_scenes)}, char={char_key}, setting={bg_setting})...")
+            try:
+                model_used = fetch_pollinations_shot(prompt, seed, out_path, rate_state)
+            except Exception as exc:
+                if "402" in str(exc):
+                    pollinations_quota_hit = True
+                if saved_unique_shots:
+                    donor = _pick_closest_saved_shot(saved_unique_shots, idx, cycle_mode=True)
+                    donor_path = Path(donor["image_path"])
+                    shutil.copyfile(donor_path, out_path)
+                    model_used = f"fallback-reuse:{donor_path.name}"
+                    log(
+                        f"WARN Pollinations failed on {out_path.name} ({exc}); "
+                        f"gracefully reusing saved episode shot {donor_path.name} -> {out_path.name}."
+                    )
+                elif allow_fallback:
+                    log(f"WARN Pollinations unavailable ({exc}); generating offline fallback for {out_path.name}")
+                    render_fallback_storybook_jpeg(out_path, idx, bg_setting)
+                    model_used = "offline-fallback"
+                else:
+                    raise
 
         validate_jpeg_file(out_path)
         abs_path = str(out_path.resolve())
         log(f"Saved {out_path.name} ({out_path.stat().st_size} bytes, model={model_used})")
 
-        shot_scenes.append(
-            {
-                "shot_index": idx,
-                "sceneIndex": int(shot.get("sceneIndex", idx)),
-                "character_key": char_key,
-                "emotion": str(shot.get("emotion") or "happy"),
-                "action_preset": str(shot.get("action_preset") or "bounce_talk"),
-                "bg_setting": bg_setting,
-                "prompt": prompt,
-                "model": model_used,
-                "image_path": abs_path,
-            }
-        )
+        entry = {
+            "shot_index": idx,
+            "sceneIndex": int(shot.get("sceneIndex", idx)),
+            "character_key": char_key,
+            "emotion": str(shot.get("emotion") or "happy"),
+            "action_preset": str(shot.get("action_preset") or "bounce_talk"),
+            "bg_setting": bg_setting,
+            "prompt": prompt,
+            "model": model_used,
+            "image_path": abs_path,
+        }
+        shot_scenes.append(entry)
+        if not str(model_used).startswith(("cycled:", "reused-402:", "fallback-reuse:")):
+            saved_unique_shots.append(entry)
         char_shot_paths.setdefault(char_key, []).append(abs_path)
 
     all_shot_paths = [s["image_path"] for s in shot_scenes]
