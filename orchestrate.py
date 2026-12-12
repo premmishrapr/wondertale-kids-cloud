@@ -45,7 +45,12 @@ SHOTS_SCRIPT_PATH = ROOT_DIR / "scripts" / "generate_storybook_shots.py"
 DEFAULT_CHANNEL_NAME = "WonderTale Kids"
 DEFAULT_SHEET_TAB = "Stories Queue"
 DEFAULT_MAX_SHORTS_PER_DAY = 2
-DEFAULT_GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+DEFAULT_GEMINI_MODELS = (
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview",
+)
 SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -834,7 +839,7 @@ def validate_and_normalize_story(
 
 
 def generate_story_with_gemini(episode: dict[str, str]) -> dict[str, Any]:
-    """Generate story using google-genai (gemini-2.5-flash -> gemini-2.5-flash-lite -> fallback)."""
+    """Generate story using google-genai (3.8-flash -> 2.5-flash -> 3.5-flash-lite -> 3.1-pro-preview -> fallback)."""
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
         log("No GEMINI_API_KEY set; using deterministic story builder.")
@@ -860,26 +865,34 @@ Episode Brief:
 - Suggested Setting: {episode.get('Setting', '')}
 - Notes: {episode.get('Notes', '')}
 
-STRICT RETENTION, VISUAL & JSON RULES:
+STRICT RETENTION, SCENE COUNT, VISUAL & JSON RULES:
 1. Return ONLY valid JSON with exact top-level keys:
    "title", "moral", "theme_palette", "thumbnail_hook", "scenes", "youtube_title", "youtube_description", "tags"
 2. "theme_palette" MUST be one of:
    "sunny_meadow", "starry_night", "cozy_cottage", "magic_woods"
-3. "scenes" MUST contain 6 to 8 distinct visual shots (prefer 7 shots).
+3. CRITICAL SCENE COUNT RULE (MANDATORY):
+   - "scenes" MUST contain AT LEAST 6 and AT MOST 8 distinct scene objects (PREFER EXACTLY 7 SCENES: sceneIndex 0, 1, 2, 3, 4, 5, 6).
+   - Returning fewer than 6 scenes will FAIL validation! Follow this 7-beat flow so you always output 7 distinct scenes:
+     * sceneIndex 0: Immediate 2-second curiosity hook (mystery/discovery/dilemma in first 4 words)
+     * sceneIndex 1: Hero investigates or uncovers the magical surprise
+     * sceneIndex 2: Friend enters with an urgent problem or contrast
+     * sceneIndex 3: Shared dilemma / conflict deepens
+     * sceneIndex 4: Wise mentor or sudden turning-point clue
+     * sceneIndex 5: Brave, kind action / choice by the hero
+     * sceneIndex 6: Joyful magical payoff & warm moral takeaway
 4. IMMEDIATE 2-SECOND CURIOSITY HOOK (Shot 0):
    - Shot 0 MUST drop the viewer straight into a surprising discovery, urgent mystery, or funny dilemma in the first 4 words!
    - NEVER open with slow intros like "Once upon a time", "One sunny morning", "One starry evening", "One day", "In a faraway", or "Welcome to".
 5. Crisp 30-40 second pacing:
-   - Total spoken words across all shots MUST be between 60 and 92 words.
-   - Each individual shot "narration" MUST be 8 to 12 spoken words max (no stage directions, no asterisks, no emojis).
+   - Total spoken words across ALL 6 to 8 scenes combined MUST be between 58 and 92 words.
+   - Keep each individual scene "narration" concise: 8 to 11 spoken words per scene (no stage directions, no asterisks, no emojis).
 6. UNIQUE VISUAL PROMPT PER SHOT (CRITICAL):
-   - Every single shot object MUST include a concrete, unique "visual_prompt" (20-40 words) describing the 3D Pixar-style animal character(s), their exact facial expression & pose, lighting, and a specific camera angle + distinct background setting.
-   - Vary camera angles across shots (e.g., extreme close-up reaction, low-angle hero view, over-the-shoulder reveal, wide forest trail, cozy glowing treehouse interior, aerial hilltop celebration).
-   - NEVER repeat the same background or composition across two shots!
-7. Each scene object MUST contain exact keys:
-   - "sceneIndex": integer starting at 0
-   - "narration": string (8-12 spoken words)
-   - "visual_prompt": concrete, unique 3D storybook scene description (camera angle + character expression + action + unique setting)
+   - Every single scene object MUST include a concrete, unique "visual_prompt" (20-35 words) describing the 3D Pixar-style animal character(s), dynamic action/interaction, exact facial expression, warm lighting, and a wide cinematic camera angle + distinct background setting.
+   - NEVER repeat the same background or composition across two scenes!
+7. Each scene object in "scenes" MUST contain exact keys:
+   - "sceneIndex": integer starting at 0 (0, 1, 2, 3, 4, 5, 6...)
+   - "narration": string (8-11 spoken words)
+   - "visual_prompt": concrete, unique 3D storybook wide/action scene description
    - "character_key": one of "fox_cub", "little_bear", "wise_owl", "sunny_bunny", "star_buddy"
    - "emotion": one of "happy", "curious", "surprised", "determined", "caring"
    - "action_preset": one of "bounce_talk", "hop_in", "wave_hello", "peek_wonder", "celebrate"
@@ -895,25 +908,40 @@ STRICT RETENTION, VISUAL & JSON RULES:
     models = [m.strip() for m in models_env.split(",") if m.strip()] if models_env else list(DEFAULT_GEMINI_MODELS)
 
     for model_name in models:
-        try:
-            log(f"Generating story script with {model_name}...")
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.75,
-                    response_mime_type="application/json",
-                ),
-            )
-            raw_text = (response.text or "").strip()
-            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE)
-            parsed = json.loads(raw_text)
-            story = validate_and_normalize_story(parsed, episode, model_name)
-            total_w = sum(len(s["narration"].split()) for s in story["scenes"])
-            log(f"Gemini ({model_name}) generated {len(story['scenes'])} shots ({total_w} words).")
-            return story
-        except Exception as exc:
-            log(f"Gemini model {model_name} failed ({exc}); trying next fallback.")
+        cur_prompt = prompt
+        for attempt in range(1, 3):
+            try:
+                log(f"Generating story script with {model_name} (attempt {attempt}/2)...")
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=cur_prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.75,
+                        response_mime_type="application/json",
+                    ),
+                )
+                raw_text = (response.text or "").strip()
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE)
+                parsed = json.loads(raw_text)
+                story = validate_and_normalize_story(parsed, episode, model_name)
+                total_w = sum(len(s["narration"].split()) for s in story["scenes"])
+                log(f"Gemini ({model_name}) generated {len(story['scenes'])} shots ({total_w} words).")
+                return story
+            except Exception as exc:
+                err_str = str(exc)
+                err_upper = err_str.upper()
+                if "404" in err_upper or "NOT_FOUND" in err_upper:
+                    log(f"Gemini model {model_name} unavailable (404/NOT_FOUND); switching to next model.")
+                    break
+                log(f"Gemini model {model_name} attempt {attempt} failed ({exc}).")
+                if attempt == 1:
+                    cur_prompt = (
+                        f"{prompt}\n\n"
+                        "CRITICAL RETRY NOTE: Your previous output failed validation "
+                        f"({err_str}). You MUST return valid JSON whose 'scenes' array "
+                        "contains AT LEAST 6 and AT MOST 8 scene objects (prefer 7 scenes, "
+                        "sceneIndex 0 through 6) totaling 58-92 spoken words."
+                    )
 
     log("All Gemini models unavailable; falling back to deterministic story builder.")
     return build_deterministic_story(episode)
