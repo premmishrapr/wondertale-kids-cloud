@@ -1,5 +1,7 @@
 output/
 audio/
+cache/
+cache/episode_shots/
 data/*.json
 __pycache__/
 *.pyc

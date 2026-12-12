@@ -3,9 +3,8 @@
  * WonderTale Kids — Multi-worker Puppeteer + FFmpeg 9:16 Renderer (render.mjs).
  *
  * Auto-detects Chrome/Chromium/Edge across Linux, Windows, and macOS, drives
- * compositor.html across parallel Puppeteer worker pages with full story &
- * scene direction metadata, captures a crisp cover thumbnail, and pipes raw
- * JPEG frames into FFmpeg muxed with audio/mix.m4a -> output/short.mp4.
+ * compositor.html across parallel Puppeteer worker pages, saves output/thumbnail.jpg,
+ * and pipes raw JPEG frames into FFmpeg muxed with audio/mix.m4a -> output/short.mp4.
  */
 
 import { execSync, spawn } from "node:child_process";
@@ -25,10 +24,58 @@ const OUTPUT_DIR = path.join(__dirname, "output");
 
 const LINES_PATH = path.join(DATA_DIR, "lines.json");
 const SCRIPT_PATH = path.join(DATA_DIR, "script.json");
+const MANIFEST_PATH = path.join(DATA_DIR, "assets_manifest.json");
+const SHOTS_DIR = path.join(__dirname, "cache", "episode_shots");
 const MIX_PATH = path.join(AUDIO_DIR, "mix.m4a");
 const COMPOSITOR_PATH = path.join(__dirname, "compositor.html");
 const VIDEO_OUT = path.join(OUTPUT_DIR, "short.mp4");
 const THUMB_OUT = path.join(OUTPUT_DIR, "thumbnail.jpg");
+
+function fileToDataUrl(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  const ext = path.extname(filePath).toLowerCase();
+  let mime = "image/jpeg";
+  if (ext === ".png") mime = "image/png";
+  else if (ext === ".webp") mime = "image/webp";
+  const b64 = fs.readFileSync(filePath).toString("base64");
+  return `data:${mime};base64,${b64}`;
+}
+
+function loadStorybookImagesPayload(sceneCount) {
+  const payload = {
+    cover: null,
+    shotScenes: [],
+    shot_scenes: [],
+  };
+
+  if (fs.existsSync(MANIFEST_PATH)) {
+    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+    payload.cover = fileToDataUrl(manifest.cover_path);
+    if (Array.isArray(manifest.shot_scenes)) {
+      payload.shotScenes = manifest.shot_scenes.map((sc) => ({
+        shot_index: Number(sc.shot_index ?? sc.sceneIndex ?? 0),
+        character_key: sc.character_key || "",
+        dataUrl: fileToDataUrl(sc.image_path),
+      }));
+      payload.shot_scenes = payload.shotScenes.map((sc) => sc.dataUrl || null);
+    }
+  } else if (fs.existsSync(SHOTS_DIR)) {
+    const count = Math.max(1, sceneCount || 8);
+    for (let i = 0; i < count; i++) {
+      const p = path.join(SHOTS_DIR, `shot_${i}.jpg`);
+      if (fs.existsSync(p)) {
+        const dataUrl = fileToDataUrl(p);
+        payload.shotScenes.push({ shot_index: i, character_key: "", dataUrl });
+        payload.shot_scenes.push(dataUrl);
+      }
+    }
+  }
+
+  if (!payload.cover && payload.shot_scenes[0]) {
+    payload.cover = payload.shot_scenes[0];
+  }
+  return payload;
+}
 
 function log(msg) {
   const ts = new Date().toTimeString().slice(0, 8);
@@ -36,15 +83,13 @@ function log(msg) {
 }
 
 function parseCliArgs(argv) {
-  const args = { workers: null, quality: 0.92 };
+  const args = { workers: null, quality: 0.88 };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--workers" && argv[i + 1]) {
-      const parsed = Number(argv[++i]);
-      if (Number.isFinite(parsed) && parsed > 0) args.workers = Math.round(parsed);
+      args.workers = Number(argv[++i]);
     } else if (a === "--quality" && argv[i + 1]) {
-      const parsed = Number(argv[++i]);
-      if (Number.isFinite(parsed)) args.quality = parsed;
+      args.quality = Number(argv[++i]);
     }
   }
   return args;
@@ -150,17 +195,22 @@ async function createWorker(executablePath, compositorUrl, config) {
   });
 
   const page = await browser.newPage();
-  await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
-  await page.goto(compositorUrl, { waitUntil: "networkidle0" }).catch(async () => {
-    await page.goto(compositorUrl, { waitUntil: "load" });
+  page.on("pageerror", (err) => {
+    console.error(`[render] Browser pageerror: ${err?.message || err}`);
   });
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      console.error(`[render] Browser console.error: ${msg.text()}`);
+    }
+  });
+  await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
+  await page.goto(compositorUrl, { waitUntil: "load" });
   await page.evaluate(async () => {
     if (document.fonts && document.fonts.ready) {
       await document.fonts.ready;
     }
   });
-
-  const initRes = await page.evaluate((cfg) => window.initCompositor(cfg), config);
+  const initRes = await page.evaluate(async (cfg) => await window.initCompositor(cfg), config);
   if (!initRes || !initRes.ok) {
     await browser.close();
     throw new Error("Compositor initialization failed.");
@@ -169,9 +219,6 @@ async function createWorker(executablePath, compositorUrl, config) {
 }
 
 async function writeChunk(stream, buffer) {
-  if (stream.destroyed || stream.writableEnded) {
-    throw new Error("FFmpeg stdin stream closed unexpectedly.");
-  }
   if (!stream.write(buffer)) {
     await once(stream, "drain");
   }
@@ -183,8 +230,8 @@ async function main() {
   if (!fs.existsSync(LINES_PATH)) {
     throw new Error(`Missing lines timing file: ${LINES_PATH}`);
   }
-  if (!fs.existsSync(MIX_PATH)) {
-    throw new Error(`Missing audio mix file: ${MIX_PATH}`);
+  if (!fs.existsSync(MIX_PATH) || fs.statSync(MIX_PATH).size < 10240) {
+    throw new Error(`Missing or empty mixed audio file: ${MIX_PATH}`);
   }
   if (!fs.existsSync(COMPOSITOR_PATH)) {
     throw new Error(`Missing compositor HTML: ${COMPOSITOR_PATH}`);
@@ -197,38 +244,40 @@ async function main() {
     ? JSON.parse(fs.readFileSync(SCRIPT_PATH, "utf8"))
     : {};
 
-  const fps = Number(linesData.fps || 24);
-  const totalDuration = Number(linesData.total_duration || 40);
+  const fps = Number(process.env.RENDER_FPS || linesData.fps || 30);
+  const totalDuration = Number(linesData.total_duration || 36);
   const totalFrames = Math.max(1, Math.round(totalDuration * fps));
-  const jpegQuality = Math.min(0.98, Math.max(0.65, Number.isFinite(cli.quality) ? cli.quality : 0.92));
+  const jpegQuality = Math.min(1.0, Math.max(0.5, cli.quality || 0.88));
 
   const cpuCount = os.cpus()?.length || 2;
-  const envWorkers = Number(process.env.RENDER_WORKERS || 0);
-  const requestedWorkers = cli.workers || (Number.isFinite(envWorkers) && envWorkers > 0 ? Math.round(envWorkers) : 0) || (cpuCount >= 4 ? 3 : 2);
+  const envWorkers = Number(process.env.WORKERS || process.env.RENDER_WORKERS || 0);
+  const requestedWorkers = cli.workers || envWorkers || (cpuCount >= 4 ? 3 : 2);
   const numWorkers = Math.max(1, Math.min(4, requestedWorkers));
+
+  const sceneCount = (linesData.lines || scriptData.scenes || []).length;
+  const imagesPayload = loadStorybookImagesPayload(sceneCount);
+  if (!imagesPayload.shot_scenes.some(Boolean)) {
+    throw new Error(
+      `No 3D storybook shot images found in ${MANIFEST_PATH} or ${SHOTS_DIR}. Run scripts/generate_storybook_shots.py first.`
+    );
+  }
 
   const executablePath = detectChromeExecutable();
   const compositorUrl = pathToFileURL(COMPOSITOR_PATH).href;
-  const scenes = Array.isArray(linesData.scenes) && linesData.scenes.length
-    ? linesData.scenes
-    : Array.isArray(scriptData.scenes)
-      ? scriptData.scenes
-      : [];
-
   const config = {
     fps,
     totalDuration,
     title: scriptData.title || linesData.title || "WonderTale Kids",
     moral: scriptData.moral || linesData.moral || "",
-    series: scriptData.series || linesData.series || "WonderTale Classics",
+    thumbnail_hook: scriptData.thumbnail_hook || "",
     theme_palette: scriptData.theme_palette || linesData.theme_palette || "sunny_meadow",
-    scenes,
     lines: linesData,
     script: scriptData,
+    images: imagesPayload,
   };
 
   log(
-    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${totalDuration.toFixed(2)}s, q=${jpegQuality})`
+    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${totalDuration.toFixed(2)}s, ${imagesPayload.shot_scenes.filter(Boolean).length} shots loaded)`
   );
 
   const workers = [];
@@ -241,21 +290,13 @@ async function main() {
     );
     workers.push(...launched);
 
-    const highlightTime = Math.min(Math.max(1.5, totalDuration * 0.62), Math.max(1.5, totalDuration - 1.5));
-    const coverDataUrl = await workers[0].page.evaluate(
-      (tSec, q) => {
-        if (typeof window.renderCoverToJpeg === "function") {
-          return window.renderCoverToJpeg(q);
-        }
-        return window.renderFrameToJpeg(tSec, q);
-      },
-      highlightTime,
-      0.94
-    );
+    // Render cover thumbnail from primary worker
+    const coverDataUrl = await workers[0].page.evaluate(() => window.renderCoverToJpeg(0.92));
     const coverBuf = decodeDataUrlToBuffer(coverDataUrl);
     fs.writeFileSync(THUMB_OUT, coverBuf);
     log(`Saved thumbnail: ${THUMB_OUT} (${(coverBuf.length / 1024).toFixed(1)} KB)`);
 
+    // Spawn FFmpeg video + audio muxer receiving MJPEG stream on stdin
     const ffmpegArgs = [
       "-y",
       "-hide_banner",
@@ -284,13 +325,19 @@ async function main() {
       "-pix_fmt",
       "yuv420p",
       "-crf",
-      "18",
+      "20",
       "-preset",
-      "medium",
+      "veryfast",
       "-movflags",
       "+faststart",
       "-c:a",
-      "copy",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
       "-shortest",
       VIDEO_OUT,
     ];
@@ -304,27 +351,20 @@ async function main() {
       ffmpegStderr += chunk.toString();
     });
 
-    let ffmpegFailed = false;
     const ffmpegExitPromise = new Promise((resolve, reject) => {
-      ffmpegProc.on("error", (err) => {
-        ffmpegFailed = true;
-        reject(err);
-      });
+      ffmpegProc.on("error", reject);
       ffmpegProc.on("close", (code) => {
         if (code === 0) resolve();
-        else {
-          ffmpegFailed = true;
-          reject(new Error(`FFmpeg exited with code ${code}: ${ffmpegStderr.trim()}`));
-        }
+        else reject(new Error(`FFmpeg exited with code ${code}: ${ffmpegStderr.trim()}`));
       });
     });
 
+    // Render frames in parallel ordered batches across workers and stream to ffmpeg stdin
     const batchSize = numWorkers * 2;
     const logStep = Math.max(1, Math.floor(totalFrames / 10));
     let nextReport = logStep;
 
     for (let baseIdx = 0; baseIdx < totalFrames; baseIdx += batchSize) {
-      if (ffmpegFailed) break;
       const count = Math.min(batchSize, totalFrames - baseIdx);
       const batchPromises = [];
       for (let offset = 0; offset < count; offset++) {
@@ -352,9 +392,7 @@ async function main() {
       }
     }
 
-    if (!ffmpegProc.stdin.writableEnded && !ffmpegProc.stdin.destroyed) {
-      ffmpegProc.stdin.end();
-    }
+    ffmpegProc.stdin.end();
     await ffmpegExitPromise;
 
     const videoStats = fs.statSync(VIDEO_OUT);

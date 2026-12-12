@@ -2,58 +2,87 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>WonderTale Kids — 9:16 Storybook Compositor</title>
+  <meta name="viewport" content="width=1080, initial-scale=1.0" />
+  <title>WonderTale Kids — Full-Screen 9:16 3D Storybook Motion Engine</title>
   <style>
-    html, body {
+    * {
+      box-sizing: border-box;
       margin: 0;
       padding: 0;
-      background: #111;
-      overflow: hidden;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
     }
-    canvas {
+    html, body {
       width: 1080px;
       height: 1920px;
+      overflow: hidden;
+      background: #140e24;
+      font-family: "Fredoka", "Nunito", "Quicksand", "Arial Rounded MT Bold", "Trebuchet MS", "DejaVu Sans", "Liberation Sans", sans-serif;
+    }
+    canvas {
       display: block;
+      width: 1080px;
+      height: 1920px;
     }
   </style>
 </head>
 <body>
   <canvas id="stage" width="1080" height="1920"></canvas>
+
   <script>
     (() => {
+      "use strict";
+
       const WIDTH = 1080;
       const HEIGHT = 1920;
-      const FONT_STACK = "'Fredoka', 'Nunito', 'Quicksand', 'Trebuchet MS', 'Segoe UI', sans-serif";
+      const FONT_ROUNDED = '"Fredoka", "Nunito", "Quicksand", "Arial Rounded MT Bold", "Trebuchet MS", "DejaVu Sans", "Liberation Sans", sans-serif';
+      const TRANSITION_DUR = 0.45;
 
       const canvas = document.getElementById("stage");
       const ctx = canvas.getContext("2d", { alpha: false });
 
-      let state = {
-        initialized: false,
-        fps: 24,
-        totalDuration: 40,
-        title: "WonderTale Kids Story",
-        moral: "Kindness makes every day brighter.",
-        themePalette: "sunny_meadow",
-        scenes: [],
-        lines: [],
-        particles: [],
-        stars: [],
-        clouds: [],
-        paperTile: null,
-        moonCanvas: null,
+      const PALETTE_GLOWS = {
+        sunny_meadow: { bg: "#1D2A1A", sparkle: "#FFE875", rim: "rgba(255, 224, 120, 0.16)" },
+        starry_night: { bg: "#0D1330", sparkle: "#FFF199", rim: "rgba(255, 218, 128, 0.16)" },
+        cozy_cottage: { bg: "#241612", sparkle: "#FFD27D", rim: "rgba(255, 190, 120, 0.18)" },
+        magic_woods: { bg: "#102424", sparkle: "#FFE885", rim: "rgba(180, 255, 220, 0.14)" },
       };
 
-      function clamp(v, lo, hi) {
-        return Math.max(lo, Math.min(hi, v));
+      const SPARKLES = Array.from({ length: 34 }, (_, i) => ({
+        xSeed: ((i * 89 + 17) % 1000) / 1000,
+        ySeed: ((i * 151 + 43) % 1000) / 1000,
+        r: 2.4 + (i % 4) * 1.4,
+        speedY: 18 + (i % 5) * 9,
+        swayX: 16 + (i % 4) * 9,
+        swayFreq: 0.7 + (i % 5) * 0.22,
+        twinkleFreq: 1.8 + (i % 4) * 0.65,
+        phase: i * 0.85,
+        isStar: i % 4 === 0,
+      }));
+
+      const state = {
+        initialized: false,
+        fps: 30,
+        totalDuration: 36,
+        title: "WonderTale Kids",
+        moral: "",
+        thumbnailHook: "",
+        themePalette: "sunny_meadow",
+        lines: [],
+        scenes: [],
+        shotImages: [],
+        coverImg: null,
+      };
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
       }
 
       function lerp(a, b, t) {
         return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
       }
 
       function easeOutBack(t) {
@@ -63,1656 +92,456 @@
         return 1 + c3 * x * x * x + c1 * x * x;
       }
 
-      function easeOutCubic(t) {
-        const x = clamp(t, 0, 1);
-        return 1 - Math.pow(1 - x, 3);
+      function loadImage(src) {
+        return new Promise((resolve, reject) => {
+          if (!src) {
+            resolve(null);
+            return;
+          }
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error("Failed to decode storybook image asset"));
+          img.src = src;
+        });
       }
 
-      function seededRng(seed) {
-        let s = seed >>> 0;
-        return () => {
-          s = (s * 1664525 + 1013904223) >>> 0;
-          return s / 4294967296;
+      function drawImageCoverSafe(img, x, y, w, h, zoom, panX, panY, focusY = 0.36) {
+        if (!img || !img.naturalWidth || !img.naturalHeight) return;
+        const iw = img.naturalWidth;
+        const ih = img.naturalHeight;
+        // Trim bottom 5.5% edge so provider corner marks sit safely outside frame
+        const srcH = Math.round(ih * 0.945);
+        const baseScale = Math.max(w / iw, h / srcH);
+        const scale = baseScale * Math.max(1.02, zoom || 1.04);
+        const drawW = iw * scale;
+        const drawH = srcH * scale;
+        const rawX = x + (w - drawW) * 0.5 + (panX || 0);
+        const rawY = y + (h - drawH) * focusY + (panY || 0);
+        const drawX = clamp(rawX, x + w - drawW, x);
+        const drawY = clamp(rawY, y + h - drawH, y);
+        ctx.drawImage(img, 0, 0, iw, srcH, drawX, drawY, drawW, drawH);
+      }
+
+      function drawFourPointStar(cx, cy, outerR, innerR) {
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4;
+          const r = i % 2 === 0 ? outerR : innerR;
+          const px = cx + Math.cos(ang) * r;
+          const py = cy + Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+
+      function wrapLines(text, maxWidth, font) {
+        ctx.save();
+        ctx.font = font;
+        const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+        const out = [];
+        let cur = "";
+        for (const w of words) {
+          const test = cur ? `${cur} ${w}` : w;
+          if (ctx.measureText(test).width > maxWidth && cur) {
+            out.push(cur);
+            cur = w;
+          } else {
+            cur = test;
+          }
+        }
+        if (cur) out.push(cur);
+        ctx.restore();
+        return out;
+      }
+
+      function getShotImage(idx) {
+        if (state.shotImages[idx]) return state.shotImages[idx];
+        for (let i = idx - 1; i >= 0; i--) {
+          if (state.shotImages[i]) return state.shotImages[i];
+        }
+        return state.shotImages.find(Boolean) || state.coverImg || null;
+      }
+
+      function computeStorybookCamera(scene, shotIdx, localTime, shotDur, timeSec) {
+        const prog = easeInOutCubic(clamp(localTime / Math.max(0.4, shotDur), 0, 1));
+        const action = (scene && scene.action_preset) || "bounce_talk";
+
+        // Smooth subtle organic floating motion
+        const floatX = Math.sin(timeSec * 1.15 + shotIdx * 1.7) * 8;
+        const floatY = Math.cos(timeSec * 1.45 + shotIdx * 0.9) * 10;
+
+        let zoom = 1.05 + prog * 0.09;
+        let panX = (shotIdx % 2 === 0 ? lerp(-16, 16, prog) : lerp(16, -16, prog)) + floatX;
+        let panY = lerp(10, -14, prog) + floatY;
+
+        if (action === "peek_wonder") {
+          zoom = 1.04 + prog * 0.12;
+          panX = lerp(-20, 14, prog) + floatX;
+          panY = lerp(6, -10, prog) + floatY;
+        } else if (action === "hop_in") {
+          zoom = 1.06 + prog * 0.09;
+          panY = lerp(18, -16, prog) + floatY - Math.abs(Math.sin(timeSec * 3.0)) * 5;
+        } else if (action === "celebrate") {
+          zoom = 1.05 + prog * 0.11;
+          panY = lerp(12, -18, prog) + floatY - Math.abs(Math.sin(timeSec * 3.6)) * 6;
+        } else if (shotIdx % 3 === 2) {
+          // Occasional gentle pull-back for visual variety
+          zoom = 1.14 - prog * 0.08;
+          panY = lerp(-12, 12, prog) + floatY;
+        }
+
+        return { zoom, panX, panY };
+      }
+
+      function findActiveShot(timeSec) {
+        const lines = state.lines;
+        if (!lines || lines.length === 0) {
+          return { idx: 0, scene: state.scenes[0] || null, prevIdx: -1, prevScene: null };
+        }
+
+        for (let i = 0; i < lines.length; i++) {
+          const nextStart = i + 1 < lines.length ? Number(lines[i + 1].start || 0) : Infinity;
+          if (timeSec < nextStart) {
+            return {
+              idx: i,
+              scene: lines[i],
+              prevIdx: i > 0 ? i - 1 : -1,
+              prevScene: i > 0 ? lines[i - 1] : null,
+            };
+          }
+        }
+        const last = lines.length - 1;
+        return {
+          idx: last,
+          scene: lines[last],
+          prevIdx: last > 0 ? last - 1 : -1,
+          prevScene: last > 0 ? lines[last - 1] : null,
         };
       }
 
-      function buildPaperGrainTile() {
-        const tile = document.createElement("canvas");
-        tile.width = 256;
-        tile.height = 256;
-        const tctx = tile.getContext("2d");
-        const img = tctx.createImageData(256, 256);
-        const rng = seededRng(4242);
-        for (let i = 0; i < img.data.length; i += 4) {
-          const v = 228 + Math.floor(rng() * 27);
-          img.data[i] = v;
-          img.data[i + 1] = v - 3;
-          img.data[i + 2] = v - 8;
-          img.data[i + 3] = 10;
-        }
-        tctx.putImageData(img, 0, 0);
-        return tile;
-      }
+      function drawFullScreenStorybookShot(timeSec) {
+        const { idx, scene, prevIdx, prevScene } = findActiveShot(timeSec);
+        const pal = PALETTE_GLOWS[scene?.bg_setting || state.themePalette] || PALETTE_GLOWS.sunny_meadow;
 
-      function roundRectPath(c, x, y, w, h, r) {
-        const radius = Math.min(r, w / 2, h / 2);
-        c.beginPath();
-        c.moveTo(x + radius, y);
-        c.lineTo(x + w - radius, y);
-        c.quadraticCurveTo(x + w, y, x + w, y + radius);
-        c.lineTo(x + w, y + h - radius);
-        c.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-        c.lineTo(x + radius, y + h);
-        c.quadraticCurveTo(x, y + h, x, y + h - radius);
-        c.lineTo(x, y + radius);
-        c.quadraticCurveTo(x, y, x + radius, y);
-        c.closePath();
-      }
-
-      function drawStarShape(c, cx, cy, outerR, innerR, points, roundness = 0) {
-        const verts = [];
-        for (let i = 0; i < points * 2; i++) {
-          const angle = (i * Math.PI) / points - Math.PI / 2;
-          const r = i % 2 === 0 ? outerR : innerR;
-          verts.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r]);
-        }
-        c.beginPath();
-        if (roundness > 0) {
-          const n = verts.length;
-          const startMidX = (verts[n - 1][0] + verts[0][0]) * 0.5;
-          const startMidY = (verts[n - 1][1] + verts[0][1]) * 0.5;
-          c.moveTo(startMidX, startMidY);
-          for (let i = 0; i < n; i++) {
-            const [vx, vy] = verts[i];
-            const [nx, ny] = verts[(i + 1) % n];
-            c.quadraticCurveTo(vx, vy, (vx + nx) * 0.5, (vy + ny) * 0.5);
-          }
-        } else {
-          verts.forEach(([x, y], i) => (i === 0 ? c.moveTo(x, y) : c.lineTo(x, y)));
-        }
-        c.closePath();
-      }
-
-      function wrapLines(c, text, maxWidth) {
-        const words = String(text || "").trim().split(/\s+/).filter(Boolean);
-        const lines = [];
-        let current = "";
-        for (const w of words) {
-          const test = current ? `${current} ${w}` : w;
-          if (c.measureText(test).width <= maxWidth) {
-            current = test;
-          } else {
-            if (current) lines.push(current);
-            current = w;
-          }
-        }
-        if (current) lines.push(current);
-        return lines;
-      }
-
-      function getPaletteSpec(palette) {
-        switch (palette) {
-          case "starry_night":
-            return {
-              skyTop: "#0F1638",
-              skyMid: "#232B66",
-              skyBot: "#4E4388",
-              farHill: "#272F64",
-              midHill: "#1E3A5F",
-              nearHill: "#1B4B5A",
-              groundRim: "#4FA8A4",
-              badgeBg: "rgba(37, 45, 102, 0.92)",
-              badgeBorder: "#FFD54F",
-              badgeText: "#FFF8DC",
-              isNight: true,
-            };
-          case "cozy_cottage":
-            return {
-              skyTop: "#F6A88E",
-              skyMid: "#FCD3B2",
-              skyBot: "#FFF2D6",
-              farHill: "#A4B895",
-              midHill: "#78A476",
-              nearHill: "#548A5E",
-              groundRim: "#AED581",
-              badgeBg: "rgba(115, 62, 42, 0.92)",
-              badgeBorder: "#FFCC80",
-              badgeText: "#FFF9EE",
-              isNight: false,
-            };
-          case "magic_woods":
-            return {
-              skyTop: "#1B4A68",
-              skyMid: "#39778A",
-              skyBot: "#A2D5C6",
-              farHill: "#2B5E6D",
-              midHill: "#226A62",
-              nearHill: "#1D5A49",
-              groundRim: "#80CBC4",
-              badgeBg: "rgba(33, 66, 78, 0.92)",
-              badgeBorder: "#80DEEA",
-              badgeText: "#F3FFFD",
-              isNight: false,
-            };
-          case "sunny_meadow":
-          default:
-            return {
-              skyTop: "#54C4F0",
-              skyMid: "#9BE2FA",
-              skyBot: "#FFF6D1",
-              farHill: "#9BD6A0",
-              midHill: "#6EC075",
-              nearHill: "#47A556",
-              groundRim: "#AED581",
-              badgeBg: "rgba(38, 102, 75, 0.92)",
-              badgeBorder: "#FFE082",
-              badgeText: "#FFFDF5",
-              isNight: false,
-            };
-        }
-      }
-
-      function drawCloud(c, x, y, scale, alpha) {
-        c.save();
-        c.translate(x, y);
-        c.scale(scale, scale);
-        c.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-        c.beginPath();
-        for (const [cx, cy, r] of [[0, 0, 46], [-48, 12, 34], [50, 14, 36], [12, 18, 38]]) {
-          c.moveTo(cx + r, cy);
-          c.arc(cx, cy, r, 0, Math.PI * 2);
-        }
-        c.fill();
-        c.restore();
-      }
-
-      function drawStorybookTree(c, x, y, scale, leafColor1, leafColor2, trunkColor) {
-        c.save();
-        c.translate(x, y);
-        c.scale(scale, scale);
-
-        c.fillStyle = trunkColor;
-        c.beginPath();
-        c.moveTo(-18, 0);
-        c.quadraticCurveTo(-12, -80, -14, -140);
-        c.lineTo(14, -140);
-        c.quadraticCurveTo(12, -80, 20, 0);
-        c.closePath();
-        c.fill();
-
-        c.fillStyle = leafColor1;
-        for (const [cx, cy, r] of [[0, -185, 76], [-55, -150, 56], [55, -148, 56]]) {
-          c.beginPath();
-          c.arc(cx, cy, r, 0, Math.PI * 2);
-          c.fill();
-        }
-
-        c.fillStyle = leafColor2;
-        for (const [cx, cy, r] of [[-18, -198, 48], [28, -172, 42]]) {
-          c.beginPath();
-          c.arc(cx, cy, r, 0, Math.PI * 2);
-          c.fill();
-        }
-        c.restore();
-      }
-
-      function drawCozyCottage(c, x, y, timeSec) {
-        c.save();
-        c.translate(x, y);
-        c.fillStyle = "#8D5B4C";
-        roundRectPath(c, 52, -210, 32, 74, 6);
-        c.fill();
-        for (let i = 0; i < 4; i++) {
-          const cycle = ((timeSec * 0.45 + i * 0.25) % 1);
-          const sx = 68 + Math.sin(cycle * 5 + i) * 14 + cycle * 22;
-          const sy = -222 - cycle * 90;
-          const sr = 10 + cycle * 18;
-          c.fillStyle = `rgba(255, 250, 240, ${(1 - cycle) * 0.55})`;
-          c.beginPath();
-          c.arc(sx, sy, sr, 0, Math.PI * 2);
-          c.fill();
-        }
-
-        c.fillStyle = "#FFF3DF";
-        c.strokeStyle = "#B88B6E";
-        c.lineWidth = 4;
-        roundRectPath(c, -110, -135, 220, 140, 16);
-        c.fill();
-        c.stroke();
-
-        c.fillStyle = "#D86C52";
-        c.beginPath();
-        c.moveTo(-132, -125);
-        c.lineTo(0, -225);
-        c.lineTo(132, -125);
-        c.closePath();
-        c.fill();
-        c.strokeStyle = "#A94933";
-        c.lineWidth = 5;
-        c.stroke();
-
-        c.fillStyle = "#8D5B4C";
-        c.beginPath();
-        c.arc(0, -45, 26, Math.PI, 0);
-        c.lineTo(26, 5);
-        c.lineTo(-26, 5);
-        c.closePath();
-        c.fill();
-        c.fillStyle = "#FFD54F";
-        c.beginPath();
-        c.arc(14, -22, 4, 0, Math.PI * 2);
-        c.fill();
-
-        for (const wx of [-62, 62]) {
-          const glow = 0.85 + 0.15 * Math.sin(timeSec * 2.5 + wx);
-          c.fillStyle = `rgba(255, 213, 79, ${glow})`;
-          roundRectPath(c, wx - 22, -92, 44, 44, 10);
-          c.fill();
-          c.strokeStyle = "#8D5B4C";
-          c.lineWidth = 4;
-          c.stroke();
-          c.beginPath();
-          c.moveTo(wx, -92);
-          c.lineTo(wx, -48);
-          c.moveTo(wx - 22, -70);
-          c.lineTo(wx + 22, -70);
-          c.stroke();
-        }
-        c.restore();
-      }
-
-      function drawGlowingMushroom(c, x, y, scale, capColor, timeSec) {
-        c.save();
-        c.translate(x, y);
-        c.scale(scale, scale);
-        c.fillStyle = "#FFF8EE";
-        roundRectPath(c, -10, -42, 20, 44, 8);
-        c.fill();
-
-        const glow = 0.25 + 0.15 * Math.sin(timeSec * 2 + x);
-        const rad = c.createRadialGradient(0, -48, 8, 0, -48, 65);
-        rad.addColorStop(0, `rgba(255, 230, 180, ${glow})`);
-        rad.addColorStop(1, "rgba(255, 230, 180, 0)");
-        c.fillStyle = rad;
-        c.beginPath();
-        c.arc(0, -48, 65, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = capColor;
-        c.beginPath();
-        c.arc(0, -38, 36, Math.PI, 0);
-        c.quadraticCurveTo(36, -28, 0, -30);
-        c.quadraticCurveTo(-36, -28, -36, -38);
-        c.fill();
-
-        c.fillStyle = "#FFFDE7";
-        for (const [dx, dy, r] of [[-14, -52, 6], [12, -56, 5], [2, -44, 4]]) {
-          c.beginPath();
-          c.arc(dx, dy, r, 0, Math.PI * 2);
-          c.fill();
-        }
-        c.restore();
-      }
-
-      function drawBackground(palette, timeSec, alpha = 1.0) {
-        const spec = getPaletteSpec(palette);
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT * 0.72);
-        sky.addColorStop(0, spec.skyTop);
-        sky.addColorStop(0.55, spec.skyMid);
-        sky.addColorStop(1, spec.skyBot);
-        ctx.fillStyle = sky;
+        ctx.fillStyle = pal.bg;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-        if (palette === "starry_night") {
-          for (const st of state.stars) {
-            const tw = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * st.speed + st.phase));
-            ctx.fillStyle = `rgba(255, 249, 210, ${tw})`;
-            ctx.beginPath();
-            ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-            ctx.fill();
-          }
+        const shotStart = scene ? Number(scene.start || 0) : 0;
+        const shotEnd = idx + 1 < state.lines.length
+          ? Number(state.lines[idx + 1].start || state.totalDuration)
+          : state.totalDuration;
+        const shotDur = Math.max(0.5, shotEnd - shotStart);
+        const localTime = Math.max(0, timeSec - shotStart);
+
+        const currImg = getShotImage(idx);
+        const prevImg = prevIdx >= 0 ? getShotImage(prevIdx) : null;
+        const cam = computeStorybookCamera(scene, idx, localTime, shotDur, timeSec);
+
+        if (prevImg && prevImg !== currImg && localTime < TRANSITION_DUR) {
+          const prevStart = Number(prevScene?.start || 0);
+          const prevDur = Math.max(0.5, shotStart - prevStart);
+          const prevCam = computeStorybookCamera(prevScene, prevIdx, prevDur, prevDur, timeSec);
+          drawImageCoverSafe(prevImg, 0, 0, WIDTH, HEIGHT, prevCam.zoom, prevCam.panX, prevCam.panY, 0.35);
+
+          const blend = easeInOutCubic(localTime / TRANSITION_DUR);
           ctx.save();
-          ctx.translate(860, 385);
-          const moonGlow = ctx.createRadialGradient(0, 0, 20, 0, 0, 145);
-          moonGlow.addColorStop(0, "rgba(255, 243, 176, 0.48)");
-          moonGlow.addColorStop(1, "rgba(255, 243, 176, 0)");
-          ctx.fillStyle = moonGlow;
-          ctx.beginPath();
-          ctx.arc(0, 0, 145, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (state.moonCanvas) {
-            ctx.drawImage(state.moonCanvas, -75, -75);
-          }
+          ctx.globalAlpha = blend;
+          drawImageCoverSafe(currImg, 0, 0, WIDTH, HEIGHT, cam.zoom, cam.panX, cam.panY, 0.35);
           ctx.restore();
-        } else {
-          const sunX = palette === "magic_woods" ? 540 : 840;
-          const sunY = palette === "magic_woods" ? 410 : 395;
-          const sunR = palette === "magic_woods" ? 190 : 165;
-          const sunGrad = ctx.createRadialGradient(sunX, sunY, 18, sunX, sunY, sunR);
-          sunGrad.addColorStop(0, "rgba(255, 246, 179, 0.92)");
-          sunGrad.addColorStop(0.45, "rgba(255, 224, 130, 0.35)");
-          sunGrad.addColorStop(1, "rgba(255, 224, 130, 0)");
-          ctx.fillStyle = sunGrad;
-          ctx.beginPath();
-          ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-          ctx.fill();
 
-          if (palette !== "magic_woods") {
-            ctx.save();
-            ctx.translate(sunX, sunY);
-            ctx.rotate(timeSec * 0.12);
-            ctx.strokeStyle = "rgba(255, 236, 153, 0.55)";
-            ctx.lineWidth = 8;
-            ctx.lineCap = "round";
-            for (let i = 0; i < 10; i++) {
-              const a = (i * Math.PI * 2) / 10;
-              ctx.beginPath();
-              ctx.moveTo(Math.cos(a) * 82, Math.sin(a) * 82);
-              ctx.lineTo(Math.cos(a) * 106, Math.sin(a) * 106);
-              ctx.stroke();
-            }
-            ctx.restore();
-
-            ctx.fillStyle = "#FFE57F";
-            ctx.beginPath();
-            ctx.arc(sunX, sunY, 64, 0, Math.PI * 2);
-            ctx.fill();
+          // Warm golden storybook glow transition bloom
+          const glowAlpha = Math.sin(Math.PI * clamp(localTime / TRANSITION_DUR, 0, 1)) * 0.22;
+          if (glowAlpha > 0.005) {
+            const bloom = ctx.createRadialGradient(
+              WIDTH * 0.5,
+              HEIGHT * 0.42,
+              40,
+              WIDTH * 0.5,
+              HEIGHT * 0.45,
+              WIDTH * 0.85
+            );
+            bloom.addColorStop(0, `rgba(255, 240, 170, ${glowAlpha})`);
+            bloom.addColorStop(0.55, `rgba(255, 210, 110, ${glowAlpha * 0.5})`);
+            bloom.addColorStop(1, "rgba(255, 210, 110, 0)");
+            ctx.fillStyle = bloom;
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
           }
-
-          for (const cl of state.clouds) {
-            const cx = ((cl.x + timeSec * cl.speed) % (WIDTH + 260)) - 130;
-            drawCloud(ctx, cx, cl.y, cl.scale, palette === "cozy_cottage" ? 0.72 : 0.85);
-          }
+        } else if (currImg) {
+          drawImageCoverSafe(currImg, 0, 0, WIDTH, HEIGHT, cam.zoom, cam.panX, cam.panY, 0.35);
         }
 
-        if (palette === "magic_woods") {
-          ctx.save();
-          for (let i = 0; i < 3; i++) {
-            const bx = 220 + i * 280 + Math.sin(timeSec * 0.5 + i) * 20;
-            const beam = ctx.createLinearGradient(bx, 120, bx + 160, 1250);
-            beam.addColorStop(0, "rgba(255, 252, 210, 0.20)");
-            beam.addColorStop(1, "rgba(255, 252, 210, 0)");
-            ctx.fillStyle = beam;
-            ctx.beginPath();
-            ctx.moveTo(bx - 55, 120);
-            ctx.lineTo(bx + 75, 120);
-            ctx.lineTo(bx + 260, 1250);
-            ctx.lineTo(bx + 40, 1250);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
-        }
-
-        const px = Math.sin(timeSec * 0.25) * 18;
-        ctx.fillStyle = spec.farHill;
-        ctx.beginPath();
-        ctx.moveTo(-60, 1080);
-        ctx.quadraticCurveTo(260 + px * 0.4, 920, 560 + px * 0.4, 1020);
-        ctx.quadraticCurveTo(860 + px * 0.4, 910, WIDTH + 80, 1050);
-        ctx.lineTo(WIDTH + 80, HEIGHT);
-        ctx.lineTo(-60, HEIGHT);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = spec.midHill;
-        ctx.beginPath();
-        ctx.moveTo(-60, 1140);
-        ctx.quadraticCurveTo(300 - px * 0.7, 995, 620 - px * 0.7, 1085);
-        ctx.quadraticCurveTo(880 - px * 0.7, 1015, WIDTH + 80, 1120);
-        ctx.lineTo(WIDTH + 80, HEIGHT);
-        ctx.lineTo(-60, HEIGHT);
-        ctx.closePath();
-        ctx.fill();
-
-        if (palette === "cozy_cottage") {
-          drawStorybookTree(ctx, 130, 1135, 0.92, "#6CA86A", "#88C482", "#7C523D");
-          drawCozyCottage(ctx, 845, 1125, timeSec);
-        } else if (palette === "magic_woods") {
-          drawStorybookTree(ctx, 115, 1150, 1.15, "#237873", "#41A69A", "#5C4338");
-          drawStorybookTree(ctx, 965, 1145, 1.05, "#2A6B78", "#4CA4A6", "#5C4338");
-          drawGlowingMushroom(ctx, 185, 1142, 1.05, "#F48FB1", timeSec);
-          drawGlowingMushroom(ctx, 895, 1146, 0.92, "#CE93D8", timeSec);
-        } else if (palette === "starry_night") {
-          drawStorybookTree(ctx, 130, 1145, 0.95, "#173C52", "#26576E", "#382F3C");
-          drawStorybookTree(ctx, 945, 1150, 0.90, "#173C52", "#26576E", "#382F3C");
-        } else {
-          drawStorybookTree(ctx, 125, 1135, 1.02, "#45A05A", "#68C478", "#7E5238");
-          drawStorybookTree(ctx, 955, 1145, 0.88, "#45A05A", "#68C478", "#7E5238");
-        }
-
-        ctx.fillStyle = spec.nearHill;
-        ctx.beginPath();
-        ctx.moveTo(-40, 1170);
-        ctx.quadraticCurveTo(WIDTH * 0.5, 1085, WIDTH + 40, 1170);
-        ctx.lineTo(WIDTH + 40, HEIGHT);
-        ctx.lineTo(-40, HEIGHT);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.strokeStyle = spec.groundRim;
-        ctx.lineWidth = 6;
-        ctx.beginPath();
-        ctx.moveTo(-40, 1170);
-        ctx.quadraticCurveTo(WIDTH * 0.5, 1085, WIDTH + 40, 1170);
-        ctx.stroke();
-
-        const flowerColors = spec.isNight
-          ? ["#90CAF9", "#CE93D8", "#FFF59D"]
-          : ["#FFF176", "#FF8A80", "#FFFFFF", "#F48FB1"];
-        for (let i = 0; i < 11; i++) {
-          const fx = 90 + i * 90;
-          const fy = 1158 + Math.sin(i * 1.4) * 28;
-          const sway = Math.sin(timeSec * 2 + i) * 4;
-          ctx.fillStyle = flowerColors[i % flowerColors.length];
-          ctx.beginPath();
-          ctx.arc(fx + sway, fy, 7, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        for (const p of state.particles) {
-          const pxPos = (p.x + Math.sin(timeSec * p.vx + p.phase) * 32 + WIDTH) % WIDTH;
-          const pyPos = (p.y - timeSec * p.vy * 18) % 1080;
-          const drawY = pyPos < 180 ? pyPos + 1080 : pyPos;
-          const glow = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * 2.3 + p.phase));
-          ctx.fillStyle = spec.isNight || palette === "magic_woods"
-            ? `rgba(255, 240, 138, ${glow * 0.85})`
-            : `rgba(255, 255, 224, ${glow * 0.6})`;
-          ctx.beginPath();
-          ctx.arc(pxPos, drawY, p.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.restore();
+        return { idx, scene };
       }
 
-      function buildCrescentMoonCanvas() {
-        const mc = document.createElement("canvas");
-        mc.width = 150;
-        mc.height = 150;
-        const mctx = mc.getContext("2d");
-        mctx.translate(75, 75);
-        mctx.fillStyle = "#FFF5B8";
-        mctx.beginPath();
-        mctx.arc(0, 0, 62, 0, Math.PI * 2);
-        mctx.fill();
-        mctx.globalCompositeOperation = "destination-out";
-        mctx.beginPath();
-        mctx.arc(24, -14, 52, 0, Math.PI * 2);
-        mctx.fill();
-        return mc;
-      }
-
-      function drawApple(c, x, y, r, rot = 0) {
-        c.save();
-        c.translate(x, y);
-        c.rotate(rot);
-        c.fillStyle = "#E53935";
-        c.strokeStyle = "#7F1D1D";
-        c.lineWidth = 3;
-        c.beginPath();
-        c.arc(-r * 0.28, 0, r * 0.78, 0, Math.PI * 2);
-        c.arc(r * 0.28, 0, r * 0.78, 0, Math.PI * 2);
-        c.fill();
-        c.stroke();
-
-        c.fillStyle = "rgba(255, 255, 255, 0.55)";
-        c.beginPath();
-        c.ellipse(-r * 0.42, -r * 0.25, r * 0.18, r * 0.32, -0.3, 0, Math.PI * 2);
-        c.fill();
-
-        c.strokeStyle = "#5D4037";
-        c.lineWidth = 4;
-        c.beginPath();
-        c.moveTo(0, -r * 0.65);
-        c.lineTo(2, -r * 1.15);
-        c.stroke();
-
-        c.fillStyle = "#66BB6A";
-        c.beginPath();
-        c.ellipse(r * 0.35, -r * 0.98, r * 0.36, r * 0.16, -0.35, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
-      }
-
-      function drawPropCue(propCue, timeSec, tScene) {
-        if (!propCue || propCue === "none") return;
-        const pop = easeOutBack(clamp(tScene / 0.45, 0, 1));
-        const bob = Math.sin(timeSec * 3.0) * 6;
-
+      function drawMagicalAtmosphere(timeSec, bgSetting) {
+        const pal = PALETTE_GLOWS[bgSetting || state.themePalette] || PALETTE_GLOWS.sunny_meadow;
         ctx.save();
-        if (propCue === "apple_basket") {
-          ctx.translate(540, 1152 + bob);
-          ctx.scale(pop * 1.15, pop * 1.15);
 
-          drawApple(ctx, -36, -34, 24, -0.15);
-          drawApple(ctx, 28, -36, 24, 0.18);
-          drawApple(ctx, 0, -48, 26, 0.04);
+        // Soft warm corner vignette
+        const vig = ctx.createRadialGradient(
+          WIDTH * 0.5,
+          HEIGHT * 0.44,
+          WIDTH * 0.34,
+          WIDTH * 0.5,
+          HEIGHT * 0.48,
+          HEIGHT * 0.74
+        );
+        vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+        vig.addColorStop(1, "rgba(18, 12, 28, 0.36)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-          ctx.fillStyle = "#C68642";
-          ctx.strokeStyle = "#6D421C";
-          ctx.lineWidth = 4.5;
+        // Gentle subtle bottom readability fade (keeps full-bleed bright without any box)
+        const subGrad = ctx.createLinearGradient(0, 1140, 0, HEIGHT);
+        subGrad.addColorStop(0, "rgba(14, 10, 26, 0)");
+        subGrad.addColorStop(0.45, "rgba(14, 10, 26, 0.24)");
+        subGrad.addColorStop(1, "rgba(14, 10, 26, 0.52)");
+        ctx.fillStyle = subGrad;
+        ctx.fillRect(0, 1140, WIDTH, HEIGHT - 1140);
+
+        // Soft warm ambient storybook rim tint
+        const rim = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.28, 60, WIDTH * 0.5, HEIGHT * 0.32, 780);
+        rim.addColorStop(0, pal.rim);
+        rim.addColorStop(1, "rgba(255, 220, 140, 0)");
+        ctx.fillStyle = rim;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Drifting golden sparkles & fireflies
+        for (let i = 0; i < SPARKLES.length; i++) {
+          const p = SPARKLES[i];
+          const x = ((p.xSeed * WIDTH + Math.sin(timeSec * p.swayFreq + p.phase) * p.swayX) + WIDTH) % WIDTH;
+          const rawY = p.ySeed * HEIGHT - timeSec * p.speedY;
+          const y = ((rawY % (HEIGHT + 60)) + (HEIGHT + 60)) % (HEIGHT + 60) - 30;
+          const twinkle = 0.25 + 0.75 * Math.abs(Math.sin(timeSec * p.twinkleFreq + p.phase));
+
+          // Soft halo
+          const haloR = p.r * 3.4;
+          const halo = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+          halo.addColorStop(0, `rgba(255, 236, 140, ${twinkle * 0.45})`);
+          halo.addColorStop(1, "rgba(255, 220, 100, 0)");
+          ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.moveTo(-78, -24);
-          ctx.lineTo(78, -24);
-          ctx.lineTo(58, 34);
-          ctx.lineTo(-58, 34);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = "#DF9F57";
-          roundRectPath(ctx, -86, -34, 172, 16, 8);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.strokeStyle = "#8C5828";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(-66, -6);
-          ctx.lineTo(66, -6);
-          ctx.moveTo(-62, 14);
-          ctx.lineTo(62, 14);
-          ctx.moveTo(-24, -24);
-          ctx.lineTo(-18, 34);
-          ctx.moveTo(24, -24);
-          ctx.lineTo(18, 34);
-          ctx.stroke();
-        } else if (propCue === "picnic_blanket") {
-          ctx.translate(540, 1162);
-          ctx.scale(pop * 1.1, pop * 1.1);
-          ctx.fillStyle = "rgba(255, 112, 112, 0.92)";
-          ctx.strokeStyle = "#FFFFFF";
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          ctx.ellipse(0, 8, 170, 36, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          drawApple(ctx, -56, -8, 22, -0.1);
-          drawApple(ctx, 54, -6, 22, 0.15);
-          drawApple(ctx, 0, -16, 23, 0);
-        } else if (propCue === "golden_acorn") {
-          ctx.translate(540, 1085 + bob);
-          ctx.scale(pop * 1.2, pop * 1.2);
-          const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 95);
-          glow.addColorStop(0, "rgba(255, 224, 102, 0.72)");
-          glow.addColorStop(1, "rgba(255, 224, 102, 0)");
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(0, 0, 95, 0, Math.PI * 2);
+          ctx.arc(x, y, haloR, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = "#FFC107";
-          ctx.strokeStyle = "#8D5524";
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          ctx.ellipse(0, 14, 34, 42, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = "#8D5524";
-          roundRectPath(ctx, -40, -28, 80, 22, 10);
-          ctx.fill();
-        } else if (propCue === "glowing_sprout") {
-          ctx.translate(540, 1135 + bob * 0.5);
-          ctx.scale(pop * 1.2, pop * 1.2);
-          ctx.strokeStyle = "#43A047";
-          ctx.lineWidth = 8;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(0, 10);
-          ctx.quadraticCurveTo(4, -35, 0, -68);
-          ctx.stroke();
-
-          for (const dir of [-1, 1]) {
-            ctx.save();
-            ctx.translate(0, -56);
-            ctx.rotate(dir * 0.55);
-            ctx.fillStyle = "#66BB6A";
-            ctx.beginPath();
-            ctx.ellipse(dir * 26, 0, 28, 14, 0, 0, Math.PI * 2);
+          ctx.fillStyle = i % 3 === 0 ? "#FFF8CC" : pal.sparkle;
+          ctx.globalAlpha = 0.45 + twinkle * 0.45;
+          if (p.isStar) {
+            drawFourPointStar(x, y, p.r * 1.9, p.r * 0.55);
             ctx.fill();
-            ctx.restore();
-          }
-        } else if (propCue === "twinkling_star") {
-          ctx.translate(540, 985 + bob * 1.4);
-          ctx.scale(pop * 1.1, pop * 1.1);
-          ctx.fillStyle = "#FFF176";
-          ctx.strokeStyle = "#FFA000";
-          ctx.lineWidth = 4;
-          drawStarShape(ctx, 0, 0, 48, 22, 5, 0.8);
-          ctx.fill();
-          ctx.stroke();
-        } else if (propCue === "lantern_glow") {
-          ctx.translate(540, 1055 + bob);
-          ctx.scale(pop * 1.1, pop * 1.1);
-          const lg = ctx.createRadialGradient(0, 0, 10, 0, 0, 110);
-          lg.addColorStop(0, "rgba(255, 202, 40, 0.65)");
-          lg.addColorStop(1, "rgba(255, 202, 40, 0)");
-          ctx.fillStyle = lg;
-          ctx.beginPath();
-          ctx.arc(0, 0, 110, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = "#FFE082";
-          ctx.strokeStyle = "#6D4C41";
-          ctx.lineWidth = 4;
-          roundRectPath(ctx, -28, -36, 56, 72, 16);
-          ctx.fill();
-          ctx.stroke();
-        } else if (propCue === "rainbow_sparkle") {
-          const colors = ["#FF8A80", "#FFD54F", "#AED581", "#80DEEA", "#CE93D8"];
-          for (let i = 0; i < 7; i++) {
-            const ang = timeSec * 1.6 + i * 0.9;
-            const rx = 540 + Math.cos(ang) * 230;
-            const ry = 880 + Math.sin(ang) * 140;
-            ctx.fillStyle = colors[i % colors.length];
-            drawStarShape(ctx, rx, ry, 18, 8, 4);
-            ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
-
-      function computeMouthOpen(scene, timeSec) {
-        if (!scene || !Array.isArray(scene.words)) return 0;
-        for (const w of scene.words) {
-          if (timeSec >= w.start && timeSec <= w.end) {
-            const span = Math.max(0.08, w.end - w.start);
-            const prog = (timeSec - w.start) / span;
-            const syllables = Math.max(1, Math.round(w.word.length / 3.2));
-            return 0.28 + 0.72 * Math.abs(Math.sin(prog * Math.PI * syllables));
-          }
-        }
-        return 0;
-      }
-
-      function drawEyesAndExpression(c, eyeSpread, eyeY, emotion, blinkFactor, lookOffset) {
-        const isSurprised = emotion === "surprised";
-        const isCaring = emotion === "caring";
-        const isDetermined = emotion === "determined";
-        const isCurious = emotion === "curious";
-
-        for (const dir of [-1, 1]) {
-          const ex = dir * eyeSpread;
-          c.save();
-          c.translate(ex, eyeY);
-
-          if (blinkFactor > 0.72) {
-            c.strokeStyle = "#2D2235";
-            c.lineWidth = 5;
-            c.lineCap = "round";
-            c.beginPath();
-            c.arc(0, 4, 14, Math.PI * 1.15, Math.PI * 1.85);
-            c.stroke();
           } else {
-            const ry = isSurprised ? 19 : 16 * (1 - blinkFactor * 0.7);
-            const rx = isSurprised ? 16 : 14;
-            c.fillStyle = "#FFFFFF";
-            c.beginPath();
-            c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-            c.fill();
-
-            c.fillStyle = "#2A2036";
-            c.beginPath();
-            c.ellipse(lookOffset * 2.5, 1, rx * 0.72, ry * 0.78, 0, 0, Math.PI * 2);
-            c.fill();
-
-            c.fillStyle = "#FFFFFF";
-            c.beginPath();
-            c.arc(-3 + lookOffset * 1.5, -4, isSurprised ? 5.5 : 4.5, 0, Math.PI * 2);
-            c.fill();
-            c.beginPath();
-            c.arc(3.5, 4, 2.2, 0, Math.PI * 2);
-            c.fill();
-          }
-
-          c.strokeStyle = "#3E2C26";
-          c.lineWidth = 4.5;
-          c.lineCap = "round";
-          c.beginPath();
-          if (isSurprised) {
-            c.arc(0, -24, 13, Math.PI * 1.15, Math.PI * 1.85);
-          } else if (isDetermined) {
-            c.moveTo(-12, dir === -1 ? -22 : -18);
-            c.lineTo(12, dir === -1 ? -18 : -22);
-          } else if (isCurious) {
-            const lift = dir === 1 ? -6 : 0;
-            c.moveTo(-11, -20 + lift);
-            c.quadraticCurveTo(0, -25 + lift, 11, -20 + lift);
-          } else if (isCaring) {
-            c.moveTo(-11, -20);
-            c.quadraticCurveTo(0, -24, 11, -18);
-          } else {
-            c.moveTo(-10, -21);
-            c.quadraticCurveTo(0, -25, 10, -21);
-          }
-          c.stroke();
-          c.restore();
-        }
-      }
-
-      function drawMouth(c, mx, my, mouthOpen, emotion) {
-        c.save();
-        c.translate(mx, my);
-        if (mouthOpen > 0.12) {
-          const w = 14 + mouthOpen * 8;
-          const h = 7 + mouthOpen * 16;
-          c.fillStyle = "#4A1C24";
-          c.beginPath();
-          c.ellipse(0, 2, w, h, 0, 0, Math.PI * 2);
-          c.fill();
-          c.fillStyle = "#FF8A9E";
-          c.beginPath();
-          c.ellipse(0, 2 + h * 0.35, w * 0.6, h * 0.42, 0, 0, Math.PI);
-          c.fill();
-        } else if (emotion === "surprised") {
-          c.fillStyle = "#4A1C24";
-          c.beginPath();
-          c.arc(0, 4, 8.5, 0, Math.PI * 2);
-          c.fill();
-        } else if (emotion === "curious") {
-          c.strokeStyle = "#3B262B";
-          c.lineWidth = 4.5;
-          c.lineCap = "round";
-          c.beginPath();
-          c.arc(2, 2, 10, 0.2 * Math.PI, 0.85 * Math.PI);
-          c.stroke();
-        } else {
-          c.strokeStyle = "#3B262B";
-          c.lineWidth = 4.8;
-          c.lineCap = "round";
-          c.beginPath();
-          c.arc(0, -2, 14, 0.15 * Math.PI, 0.85 * Math.PI);
-          c.stroke();
-        }
-        c.restore();
-      }
-
-      function drawCharacter(charKey, emotion, actionPreset, mouthOpen, timeSec, tScene, customPos = null) {
-        let offsetX = 0;
-        let offsetY = 0;
-        let scaleX = 1;
-        let scaleY = 1;
-        let rot = 0;
-        let waveAngle = 0;
-        let celebrateRaise = 0;
-
-        const breath = Math.sin(timeSec * 3.1) * 4;
-        if (actionPreset === "hop_in") {
-          const p = clamp(tScene / 0.65, 0, 1);
-          offsetX = lerp(-260, 0, easeOutCubic(p));
-          const arc = Math.sin(p * Math.PI) * 135;
-          offsetY = -arc + (p < 1 ? 0 : Math.abs(Math.sin(timeSec * 4.5)) * -12);
-          if (p > 0.88 && p < 1.0) {
-            scaleX = 1.08;
-            scaleY = 0.92;
-          }
-        } else if (actionPreset === "wave_hello") {
-          offsetY = -Math.abs(Math.sin(timeSec * 3.6)) * 12;
-          rot = Math.sin(timeSec * 2.5) * 0.035;
-          waveAngle = Math.sin(timeSec * 7.5) * 0.45;
-        } else if (actionPreset === "peek_wonder") {
-          const p = clamp(tScene / 0.55, 0, 1);
-          offsetX = lerp(-150, 0, easeOutBack(p));
-          rot = 0.08 + Math.sin(timeSec * 2.2) * 0.04;
-          offsetY = breath;
-        } else if (actionPreset === "celebrate") {
-          const jump = Math.abs(Math.sin(timeSec * 5.6));
-          offsetY = -jump * 40;
-          scaleX = 1 + (1 - jump) * 0.05;
-          scaleY = 1 - (1 - jump) * 0.04;
-          rot = Math.sin(timeSec * 4.2) * 0.05;
-          celebrateRaise = 1;
-        } else {
-          const bounce = mouthOpen > 0.1 ? Math.abs(Math.sin(timeSec * 8.0)) * 14 : Math.abs(Math.sin(timeSec * 3.2)) * 8;
-          offsetY = -bounce;
-          scaleY = 1 + bounce * 0.002;
-          scaleX = 1 - bounce * 0.0015;
-          rot = Math.sin(timeSec * 2.4) * 0.025;
-        }
-
-        const baseX = customPos ? customPos.x : 540;
-        const baseY = customPos ? customPos.y : 1120;
-        const baseScale = customPos ? customPos.scale : 1.12;
-
-        ctx.save();
-        const shadowScale = clamp(1 - Math.abs(offsetY) / 240, 0.55, 1.05) * baseScale;
-        ctx.fillStyle = "rgba(18, 28, 35, 0.28)";
-        ctx.beginPath();
-        ctx.ellipse(baseX + offsetX, baseY + 12, 114 * shadowScale, 25 * shadowScale, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        const blinkPhase = (timeSec + 0.7) % 3.2;
-        const blinkFactor = emotion === "surprised" ? 0 : blinkPhase < 0.14 ? Math.sin((blinkPhase / 0.14) * Math.PI) : 0;
-        const lookOffset = Math.sin(timeSec * 1.4) * 0.8;
-
-        ctx.save();
-        ctx.translate(baseX + offsetX, baseY + offsetY);
-        ctx.rotate(rot);
-        ctx.scale(baseScale * scaleX, baseScale * scaleY);
-
-        if (charKey === "fox_cub") {
-          drawFoxCub(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
-        } else if (charKey === "little_bear") {
-          drawLittleBear(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise);
-        } else if (charKey === "wise_owl") {
-          drawWiseOwl(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise);
-        } else if (charKey === "sunny_bunny") {
-          drawSunnyBunny(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
-        } else {
-          drawStarBuddy(ctx, emotion, mouthOpen, blinkFactor, lookOffset, waveAngle, celebrateRaise, timeSec);
-        }
-
-        if (emotion === "caring") {
-          const hy = -335 - Math.abs(Math.sin(timeSec * 2.5)) * 18;
-          drawMiniHeart(ctx, 115, hy, 16, "#FF6F91");
-        } else if (emotion === "surprised") {
-          ctx.fillStyle = "#FFD54F";
-          drawStarShape(ctx, 128, -320, 18, 8, 4);
-          ctx.fill();
-        } else if (actionPreset === "celebrate") {
-          const colors = ["#FFD54F", "#FF8A80", "#80DEEA", "#B388FF"];
-          for (let i = 0; i < 6; i++) {
-            const ang = timeSec * 1.8 + i * 1.05;
-            const r = 162 + (i % 2) * 24;
-            ctx.fillStyle = colors[i % colors.length];
-            drawStarShape(ctx, Math.cos(ang) * r, -180 + Math.sin(ang) * r * 0.7, 13, 6, 4);
+            ctx.beginPath();
+            ctx.arc(x, y, p.r, 0, Math.PI * 2);
             ctx.fill();
           }
+          ctx.globalAlpha = 1.0;
         }
+
         ctx.restore();
       }
 
-      function drawMiniHeart(c, x, y, size, color) {
-        c.save();
-        c.translate(x, y);
-        c.fillStyle = color;
-        c.beginPath();
-        c.moveTo(0, size * 0.45);
-        c.bezierCurveTo(-size, -size * 0.25, -size * 0.55, -size, 0, -size * 0.35);
-        c.bezierCurveTo(size * 0.55, -size, size, -size * 0.25, 0, size * 0.45);
-        c.fill();
-        c.restore();
-      }
-
-      function drawFoxCub(c, emotion, mouthOpen, blink, look, waveAngle, celebrate, t) {
-        c.save();
-        c.translate(-75, -80);
-        c.rotate(-0.35 + Math.sin(t * 4) * 0.16);
-        c.fillStyle = "#E86A2C";
-        c.beginPath();
-        c.ellipse(-55, -20, 74, 34, -0.35, 0, Math.PI * 2);
-        c.fill();
-        c.fillStyle = "#FFF5E4";
-        c.beginPath();
-        c.ellipse(-102, -40, 28, 22, -0.35, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
-
-        c.fillStyle = "#F07834";
-        c.beginPath();
-        c.ellipse(0, -95, 76, 88, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FFF4E3";
-        c.beginPath();
-        c.ellipse(0, -82, 46, 62, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#3D2B28";
-        c.beginPath();
-        c.ellipse(-38, -12, 26, 15, 0, 0, Math.PI * 2);
-        c.ellipse(38, -12, 26, 15, 0, 0, Math.PI * 2);
-        c.fill();
-
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 64, -125);
-          const ang = celebrate ? dir * -2.1 : (dir === 1 && waveAngle !== 0 ? -2.0 + waveAngle : dir * 0.45);
-          c.rotate(ang);
-          c.fillStyle = "#E86A2C";
-          roundRectPath(c, -14, 0, 28, 62, 14);
-          c.fill();
-          c.fillStyle = "#3D2B28";
-          c.beginPath();
-          c.arc(0, 58, 15, 0, Math.PI * 2);
-          c.fill();
-          c.restore();
-        }
-
-        c.fillStyle = "#4FC3F7";
-        roundRectPath(c, -56, -162, 112, 26, 13);
-        c.fill();
-        roundRectPath(c, 18, -152, 26, 48, 10);
-        c.fill();
-
-        c.save();
-        c.translate(0, -238);
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 58, -58);
-          c.rotate(dir * 0.25);
-          c.fillStyle = "#E86A2C";
-          c.beginPath();
-          c.moveTo(-34, 24);
-          c.lineTo(0, -68);
-          c.lineTo(34, 24);
-          c.closePath();
-          c.fill();
-          c.fillStyle = "#3D2B28";
-          c.beginPath();
-          c.moveTo(-14, -30);
-          c.lineTo(0, -68);
-          c.lineTo(14, -30);
-          c.closePath();
-          c.fill();
-          c.fillStyle = "#FFCBD4";
-          c.beginPath();
-          c.moveTo(-17, 14);
-          c.lineTo(0, -34);
-          c.lineTo(17, 14);
-          c.closePath();
-          c.fill();
-          c.restore();
-        }
-
-        c.fillStyle = "#F07834";
-        c.beginPath();
-        c.ellipse(0, 0, 92, 78, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FFF4E3";
-        c.beginPath();
-        c.ellipse(-44, 28, 48, 36, -0.15, 0, Math.PI * 2);
-        c.ellipse(44, 28, 48, 36, 0.15, 0, Math.PI * 2);
-        c.ellipse(0, 42, 42, 28, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "rgba(255, 138, 158, 0.55)";
-        c.beginPath();
-        c.ellipse(-52, 22, 16, 10, 0, 0, Math.PI * 2);
-        c.ellipse(52, 22, 16, 10, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawEyesAndExpression(c, 34, -8, emotion, blink, look);
-
-        c.fillStyle = "#2E2124";
-        c.beginPath();
-        c.ellipse(0, 22, 13, 9, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawMouth(c, 0, 40, mouthOpen, emotion);
-        c.restore();
-      }
-
-      function drawLittleBear(c, emotion, mouthOpen, blink, look, waveAngle, celebrate) {
-        c.fillStyle = "#A96E44";
-        c.beginPath();
-        c.ellipse(0, -100, 90, 96, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#F7DFC2";
-        c.beginPath();
-        c.ellipse(0, -88, 56, 66, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#66BB6A";
-        roundRectPath(c, -66, -158, 132, 28, 14);
-        c.fill();
-
-        c.fillStyle = "#8C5632";
-        c.beginPath();
-        c.ellipse(-44, -12, 30, 17, 0, 0, Math.PI * 2);
-        c.ellipse(44, -12, 30, 17, 0, 0, Math.PI * 2);
-        c.fill();
-
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 78, -135);
-          const ang = celebrate ? dir * -2.05 : (dir === 1 && waveAngle !== 0 ? -2.0 + waveAngle : dir * 0.42);
-          c.rotate(ang);
-          c.fillStyle = "#A96E44";
-          roundRectPath(c, -18, 0, 36, 68, 18);
-          c.fill();
-          c.fillStyle = "#F7DFC2";
-          c.beginPath();
-          c.arc(0, 58, 12, 0, Math.PI * 2);
-          c.fill();
-          c.restore();
-        }
-
-        c.save();
-        c.translate(0, -242);
-        for (const dir of [-1, 1]) {
-          c.fillStyle = "#A96E44";
-          c.beginPath();
-          c.arc(dir * 66, -64, 34, 0, Math.PI * 2);
-          c.fill();
-          c.fillStyle = "#F7DFC2";
-          c.beginPath();
-          c.arc(dir * 66, -64, 19, 0, Math.PI * 2);
-          c.fill();
-        }
-
-        c.fillStyle = "#A96E44";
-        c.beginPath();
-        c.ellipse(0, 0, 96, 84, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#F7DFC2";
-        c.beginPath();
-        c.ellipse(0, 26, 44, 32, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "rgba(255, 138, 158, 0.50)";
-        c.beginPath();
-        c.ellipse(-56, 18, 17, 10, 0, 0, Math.PI * 2);
-        c.ellipse(56, 18, 17, 10, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawEyesAndExpression(c, 36, -12, emotion, blink, look);
-
-        c.fillStyle = "#3A251B";
-        c.beginPath();
-        c.ellipse(0, 14, 15, 11, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawMouth(c, 0, 35, mouthOpen, emotion);
-        c.restore();
-      }
-
-      function drawWiseOwl(c, emotion, mouthOpen, blink, look, waveAngle, celebrate) {
-        c.fillStyle = "#5B4B8A";
-        c.beginPath();
-        c.ellipse(0, -18, 40, 24, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#6F5BA8";
-        c.beginPath();
-        c.ellipse(0, -112, 86, 102, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FBF3E4";
-        c.beginPath();
-        c.ellipse(0, -96, 56, 72, 0, 0, Math.PI * 2);
-        c.fill();
-        c.strokeStyle = "#D4C4E8";
-        c.lineWidth = 4;
-        for (let row = 0; row < 3; row++) {
-          const sy = -124 + row * 24;
-          for (let col = -1; col <= 1; col++) {
-            c.beginPath();
-            c.arc(col * 22, sy, 10, 0.1 * Math.PI, 0.9 * Math.PI);
-            c.stroke();
-          }
-        }
-
-        c.fillStyle = "#FFB300";
-        for (const dir of [-1, 1]) {
-          c.beginPath();
-          c.ellipse(dir * 34, -10, 22, 11, 0, 0, Math.PI * 2);
-          c.fill();
-        }
-
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 78, -142);
-          const ang = celebrate ? dir * -1.8 : (dir === 1 && waveAngle !== 0 ? -1.7 + waveAngle : dir * 0.32);
-          c.rotate(ang);
-          c.fillStyle = "#5B4B8A";
-          c.beginPath();
-          c.ellipse(0, 36, 26, 56, dir * 0.15, 0, Math.PI * 2);
-          c.fill();
-          c.restore();
-        }
-
-        c.save();
-        c.translate(0, -238);
-        for (const dir of [-1, 1]) {
-          c.fillStyle = "#5B4B8A";
-          c.beginPath();
-          c.moveTo(dir * 42, -55);
-          c.lineTo(dir * 76, -98);
-          c.lineTo(dir * 80, -35);
-          c.closePath();
-          c.fill();
-        }
-
-        c.fillStyle = "#6F5BA8";
-        c.beginPath();
-        c.ellipse(0, 0, 90, 76, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FBF3E4";
-        for (const dir of [-1, 1]) {
-          c.beginPath();
-          c.arc(dir * 34, -6, 36, 0, Math.PI * 2);
-          c.fill();
-        }
-
-        c.strokeStyle = "#FFD54F";
-        c.lineWidth = 4.5;
-        for (const dir of [-1, 1]) {
-          c.beginPath();
-          c.arc(dir * 34, -6, 28, 0, Math.PI * 2);
-          c.stroke();
-        }
-        c.beginPath();
-        c.moveTo(-6, -6);
-        c.lineTo(6, -6);
-        c.stroke();
-
-        drawEyesAndExpression(c, 34, -6, emotion, blink, look);
-
-        c.fillStyle = "#FFA726";
-        c.beginPath();
-        c.moveTo(-14, 14);
-        c.lineTo(14, 14);
-        c.lineTo(0, 32);
-        c.closePath();
-        c.fill();
-        if (mouthOpen > 0.14) {
-          c.fillStyle = "#4A1C24";
-          c.beginPath();
-          c.ellipse(0, 29, 9, 4 + mouthOpen * 9, 0, 0, Math.PI * 2);
-          c.fill();
-        }
-        c.restore();
-      }
-
-      function drawSunnyBunny(c, emotion, mouthOpen, blink, look, waveAngle, celebrate, t) {
-        c.fillStyle = "#FFFFFF";
-        c.beginPath();
-        c.arc(-68, -48, 28, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FFF4EC";
-        c.beginPath();
-        c.ellipse(0, -96, 74, 88, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FFE0EB";
-        c.beginPath();
-        c.ellipse(0, -84, 46, 58, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FF80AB";
-        c.beginPath();
-        c.arc(-14, -154, 12, 0, Math.PI * 2);
-        c.arc(14, -154, 12, 0, Math.PI * 2);
-        c.fill();
-        c.fillStyle = "#FFD54F";
-        c.beginPath();
-        c.arc(0, -154, 7, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FFF4EC";
-        c.beginPath();
-        c.ellipse(-38, -12, 30, 15, 0, 0, Math.PI * 2);
-        c.ellipse(38, -12, 30, 15, 0, 0, Math.PI * 2);
-        c.fill();
-
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 62, -130);
-          const ang = celebrate ? dir * -2.1 : (dir === 1 && waveAngle !== 0 ? -2.0 + waveAngle : dir * 0.45);
-          c.rotate(ang);
-          c.fillStyle = "#FFF4EC";
-          roundRectPath(c, -14, 0, 28, 60, 14);
-          c.fill();
-          c.restore();
-        }
-
-        c.save();
-        c.translate(0, -236);
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 36, -68);
-          const earWiggle = Math.sin(t * 3.5 + dir) * 0.05;
-          c.rotate(dir * (dir === 1 ? 0.22 : 0.14) + earWiggle);
-          c.fillStyle = "#FFF4EC";
-          c.beginPath();
-          c.ellipse(0, -56, 22, 68, 0, 0, Math.PI * 2);
-          c.fill();
-          c.fillStyle = "#FFB6C9";
-          c.beginPath();
-          c.ellipse(0, -52, 11, 48, 0, 0, Math.PI * 2);
-          c.fill();
-          c.restore();
-        }
-
-        c.fillStyle = "#FFF4EC";
-        c.beginPath();
-        c.ellipse(0, 0, 86, 76, 0, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "rgba(255, 138, 175, 0.55)";
-        c.beginPath();
-        c.ellipse(-48, 22, 16, 10, 0, 0, Math.PI * 2);
-        c.ellipse(48, 22, 16, 10, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawEyesAndExpression(c, 32, -8, emotion, blink, look);
-
-        c.fillStyle = "#FF80AB";
-        c.beginPath();
-        c.ellipse(0, 18, 10, 7, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawMouth(c, 0, 34, mouthOpen, emotion);
-        c.restore();
-      }
-
-      function drawStarBuddy(c, emotion, mouthOpen, blink, look, waveAngle, celebrate, t) {
-        const hover = Math.sin(t * 3.2) * 14;
-        c.save();
-        c.translate(0, -175 + hover);
-
-        const aura = c.createRadialGradient(0, 0, 40, 0, 0, 175);
-        aura.addColorStop(0, "rgba(255, 238, 88, 0.62)");
-        aura.addColorStop(1, "rgba(255, 238, 88, 0)");
-        c.fillStyle = aura;
-        c.beginPath();
-        c.arc(0, 0, 175, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = "#FF8F00";
-        c.beginPath();
-        c.ellipse(-34, 136, 22, 13, 0, 0, Math.PI * 2);
-        c.ellipse(34, 136, 22, 13, 0, 0, Math.PI * 2);
-        c.fill();
-
-        for (const dir of [-1, 1]) {
-          c.save();
-          c.translate(dir * 88, 10);
-          const ang = celebrate ? dir * -1.7 : (dir === 1 && waveAngle !== 0 ? -1.4 + waveAngle : dir * 0.45);
-          c.rotate(ang);
-          c.fillStyle = "#FFD54F";
-          roundRectPath(c, -12, 0, 24, 52, 12);
-          c.fill();
-          c.restore();
-        }
-
-        const starGrad = c.createLinearGradient(0, -145, 0, 135);
-        starGrad.addColorStop(0, "#FFF176");
-        starGrad.addColorStop(1, "#FFB300");
-        c.fillStyle = starGrad;
-        c.strokeStyle = "#FF8F00";
-        c.lineWidth = 6;
-        drawStarShape(c, 0, 0, 138, 72, 5, 1);
-        c.fill();
-        c.stroke();
-
-        c.fillStyle = "rgba(255, 112, 67, 0.45)";
-        c.beginPath();
-        c.ellipse(-48, 18, 15, 9, 0, 0, Math.PI * 2);
-        c.ellipse(48, 18, 15, 9, 0, 0, Math.PI * 2);
-        c.fill();
-
-        drawEyesAndExpression(c, 30, -10, emotion, blink, look);
-        drawMouth(c, 0, 26, mouthOpen, emotion);
-        c.restore();
-      }
-
-      function drawTopHeader(timeSec) {
-        const rem = Math.max(0, Math.ceil(state.totalDuration - timeSec));
-        const mins = Math.floor(rem / 60);
-        const secs = String(rem % 60).padStart(2, "0");
-        const prog = clamp(timeSec / Math.max(1, state.totalDuration), 0, 1);
-
+      function drawOutlinedWord(wordText, cx, cy, font, fillStyle, strokeStyle, lineWidth, scale = 1.0, glowColor = null) {
         ctx.save();
-        ctx.fillStyle = "rgba(22, 19, 44, 0.76)";
-        ctx.strokeStyle = "rgba(255, 224, 130, 0.72)";
-        ctx.lineWidth = 3;
-        roundRectPath(ctx, 68, 72, 944, 128, 30);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = "#FFD54F";
-        roundRectPath(ctx, 92, 90, 224, 34, 17);
-        ctx.fill();
-        ctx.fillStyle = "#2A1F3D";
-        ctx.font = `800 20px ${FONT_STACK}`;
+        ctx.translate(cx, cy);
+        if (scale !== 1.0) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = font;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("WONDERTALE KIDS", 204, 108);
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.miterLimit = 2;
 
-        ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
-        roundRectPath(ctx, 888, 88, 100, 38, 19);
-        ctx.fill();
-        ctx.fillStyle = "#FFF8E1";
-        ctx.font = `700 22px ${FONT_STACK}`;
-        ctx.fillText(`${mins}:${secs}`, 938, 108);
+        ctx.shadowColor = glowColor || "rgba(10, 6, 22, 0.85)";
+        ctx.shadowBlur = glowColor ? 22 : 14;
+        ctx.shadowOffsetY = glowColor ? 3 : 5;
 
-        ctx.fillStyle = "#FFFFFF";
-        ctx.font = `800 32px ${FONT_STACK}`;
-        ctx.textAlign = "left";
-        let titleText = state.title || "WonderTale Kids";
-        while (ctx.measureText(titleText).width > 770 && titleText.length > 12) {
-          titleText = titleText.slice(0, -4).trim() + "...";
-        }
-        ctx.fillText(titleText, 94, 152);
+        ctx.strokeStyle = strokeStyle;
+        ctx.lineWidth = lineWidth;
+        ctx.strokeText(wordText, 0, 0);
 
-        ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
-        roundRectPath(ctx, 94, 178, 892, 9, 5);
-        ctx.fill();
-        ctx.fillStyle = "#FFD54F";
-        roundRectPath(ctx, 94, 178, Math.max(12, 892 * prog), 9, 5);
-        ctx.fill();
-
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = fillStyle;
+        ctx.fillText(wordText, 0, 0);
         ctx.restore();
       }
 
-      function drawCaptionBadge(badgeText, palette, tScene) {
-        if (!badgeText) return;
-        const spec = getPaletteSpec(palette);
-        const pop = easeOutBack(clamp(tScene / 0.35, 0, 1));
-        ctx.save();
-        ctx.translate(WIDTH / 2, 252);
-        ctx.scale(pop, pop);
-        ctx.font = `800 26px ${FONT_STACK}`;
-        const textW = ctx.measureText(badgeText).width;
-        const boxW = Math.max(260, textW + 76);
-
-        ctx.fillStyle = spec.badgeBg;
-        ctx.strokeStyle = spec.badgeBorder;
-        ctx.lineWidth = 3.5;
-        roundRectPath(ctx, -boxW / 2, -28, boxW, 56, 28);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = spec.badgeText;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(badgeText, 0, 1);
-        ctx.restore();
-      }
-
-      function drawSfxPop(sfxCue, tScene) {
-        if (!sfxCue || tScene > 1.35) return;
-        const enter = easeOutBack(clamp(tScene / 0.28, 0, 1));
-        const fade = tScene > 0.95 ? clamp(1 - (tScene - 0.95) / 0.4, 0, 1) : 1;
-
-        const paletteMap = {
-          "CHIME!": { fill: "#FFD54F", stroke: "#E65100", text: "#3E2723" },
-          "BOING!": { fill: "#80DEEA", stroke: "#006064", text: "#00363A" },
-          "TWINKLE!": { fill: "#F48FB1", stroke: "#880E4F", text: "#FFFFFF" },
-          "POP!": { fill: "#AED581", stroke: "#33691E", text: "#1B3B0F" },
-        };
-        const style = paletteMap[sfxCue] || paletteMap["POP!"];
-
-        ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.translate(825, 535);
-        ctx.rotate(-0.12);
-        ctx.scale(enter, enter);
-
-        ctx.fillStyle = style.fill;
-        ctx.strokeStyle = style.stroke;
-        ctx.lineWidth = 6;
-        drawStarShape(ctx, 0, 0, 114, 80, 10);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = style.text;
-        ctx.font = `900 ${sfxCue.length > 6 ? 27 : 33}px ${FONT_STACK}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(sfxCue, 0, 2);
-        ctx.restore();
-      }
-
-      function drawMoralBanner(timeSec) {
-        const showWindow = 5.4;
-        const startShow = Math.max(0, state.totalDuration - showWindow);
-        if (timeSec < startShow || !state.moral) return;
-
-        const tIn = clamp((timeSec - startShow) / 0.55, 0, 1);
-        const slide = easeOutBack(tIn);
-        const y = lerp(1285, 1205, slide);
-
-        ctx.save();
-        ctx.globalAlpha = clamp(tIn * 1.4, 0, 1);
-        ctx.translate(WIDTH / 2, y);
-
-        ctx.fillStyle = "rgba(255, 248, 225, 0.96)";
-        ctx.strokeStyle = "#FFB300";
-        ctx.lineWidth = 5;
-        roundRectPath(ctx, -455, -56, 910, 112, 28);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = "#E65100";
-        ctx.font = `900 22px ${FONT_STACK}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("TODAY'S MORAL", 0, -28);
-
-        ctx.fillStyle = "#3E2723";
-        ctx.font = `800 28px ${FONT_STACK}`;
-        const lines = wrapLines(ctx, state.moral, 830).slice(0, 2);
-        if (lines.length === 1) {
-          ctx.fillText(lines[0], 0, 16);
-        } else {
-          ctx.font = `800 24px ${FONT_STACK}`;
-          ctx.fillText(lines[0], 0, 4);
-          ctx.fillText(lines[1], 0, 34);
-        }
-        ctx.restore();
-      }
-
-      function drawWordHighlightedCaptions(scene, timeSec) {
+      function drawKidsWordCaptions(scene, timeSec) {
         if (!scene) return;
         const words = Array.isArray(scene.words) && scene.words.length > 0
           ? scene.words
-          : String(scene.narration || "").split(/\s+/).filter(Boolean).map((w) => ({ word: w, start: -1, end: -1 }));
+          : String(scene.narration || "").split(/\s+/).filter(Boolean).map((w, idx, arr) => {
+              const s0 = Number(scene.start || 0);
+              const s1 = Number(scene.end || s0 + 3.5);
+              const step = Math.max(0.25, (s1 - s0) / arr.length);
+              return { word: w, start: s0 + idx * step, end: s0 + (idx + 1) * step };
+            });
 
         if (words.length === 0) return;
 
+        let activeWordIdx = words.findIndex((w) => timeSec >= w.start && timeSec <= w.end);
+        if (activeWordIdx === -1) {
+          if (timeSec < words[0].start) {
+            activeWordIdx = 0;
+          } else {
+            for (let i = words.length - 1; i >= 0; i--) {
+              if (timeSec >= words[i].start) {
+                activeWordIdx = i;
+                break;
+              }
+            }
+            if (activeWordIdx === -1) activeWordIdx = words.length - 1;
+          }
+        }
+
+        // 3 words per visual beat for punchy, legible kids Shorts subtitles
+        const chunkSize = 3;
+        const chunkIdx = Math.floor(activeWordIdx / chunkSize);
+        const chunk = words.slice(chunkIdx * chunkSize, (chunkIdx + 1) * chunkSize);
+        const localActiveIdx = activeWordIdx - chunkIdx * chunkSize;
+
+        const baseFontSize = 72;
+        const baseFont = `900 ${baseFontSize}px ${FONT_ROUNDED}`;
         ctx.save();
-        const boxX = 72;
-        const boxW = 876;
-        const maxLineW = boxW - 64;
-        const fontSize = 44;
-        const lineHeight = 58;
-        ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+        ctx.font = baseFont;
+
+        // Safe zone center: slightly left of center if needed, keeping well clear of right Shorts UI icons (x > 940)
+        const safeCenterX = 510;
+        const maxRowW = 820;
+        const gapW = 28;
 
         const rows = [];
         let curRow = [];
         let curW = 0;
-        const spaceW = ctx.measureText(" ").width * 1.15;
 
-        for (let i = 0; i < words.length; i++) {
-          const token = words[i].word;
-          const tw = ctx.measureText(token).width;
-          const nextW = curRow.length === 0 ? tw : curW + spaceW + tw;
-          if (nextW <= maxLineW || curRow.length === 0) {
-            curRow.push({ ...words[i], width: tw, idx: i });
-            curW = nextW;
+        for (let i = 0; i < chunk.length; i++) {
+          const item = chunk[i];
+          const text = String(item.word || "").trim();
+          if (!text) continue;
+          const isAct = i === localActiveIdx;
+          const wWidth = ctx.measureText(text).width;
+          // Reserve room for subtle bounce scale on active word
+          const slotW = isAct ? wWidth * 1.18 : wWidth;
+          if (curRow.length > 0 && curW + gapW + slotW > maxRowW) {
+            rows.push(curRow);
+            curRow = [{ item, text, width: wWidth, slotW, isActive: isAct }];
+            curW = slotW;
           } else {
-            rows.push({ items: curRow, width: curW });
-            curRow = [{ ...words[i], width: tw, idx: i }];
-            curW = tw;
+            curRow.push({ item, text, width: wWidth, slotW, isActive: isAct });
+            curW += (curRow.length > 1 ? gapW : 0) + slotW;
           }
         }
-        if (curRow.length > 0) rows.push({ items: curRow, width: curW });
+        if (curRow.length > 0) rows.push(curRow);
 
-        const boxH = Math.max(118, rows.length * lineHeight + 52);
-        const boxY = 1350;
+        const startY = rows.length === 1 ? 1425 : 1380;
+        const lineStep = 98;
 
-        ctx.fillStyle = "rgba(21, 16, 44, 0.85)";
-        ctx.strokeStyle = "rgba(255, 213, 79, 0.74)";
-        ctx.lineWidth = 4;
-        roundRectPath(ctx, boxX, boxY, boxW, boxH, 32);
-        ctx.fill();
-        ctx.stroke();
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const totalRowW = row.reduce((acc, w) => acc + w.slotW, 0) + Math.max(0, row.length - 1) * gapW;
+          let cursorX = safeCenterX - totalRowW / 2;
+          const cy = startY + r * lineStep;
 
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
+          for (const w of row) {
+            const wordCenterX = cursorX + w.slotW / 2;
+            if (w.isActive) {
+              const tIn = clamp((timeSec - Number(w.item.start || 0)) / 0.16, 0, 1);
+              const bounce = 1.0 + 0.15 * easeOutBack(tIn);
+              const activeGrad = ctx.createLinearGradient(0, -40, 0, 40);
+              activeGrad.addColorStop(0, "#FFF15A");
+              activeGrad.addColorStop(0.55, "#FFC414");
+              activeGrad.addColorStop(1, "#FF8A00");
 
-        const startY = boxY + (boxH - (rows.length - 1) * lineHeight) / 2;
-        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-          const row = rows[rIdx];
-          let wx = boxX + (boxW - row.width) / 2;
-          const wy = startY + rIdx * lineHeight;
-
-          for (const item of row.items) {
-            const isActive = item.start >= 0 && timeSec >= item.start && timeSec <= item.end;
-            const isSpoken = item.end >= 0 && timeSec > item.end;
-
-            if (isActive) {
-              ctx.save();
-              ctx.fillStyle = "#FFD54F";
-              roundRectPath(ctx, wx - 10, wy - 25, item.width + 20, 50, 14);
-              ctx.fill();
-              ctx.fillStyle = "#221638";
-              ctx.fillText(item.word, wx, wy + 2);
-              ctx.restore();
+              drawOutlinedWord(
+                w.text,
+                wordCenterX,
+                cy - 3,
+                baseFont,
+                activeGrad,
+                "#180C2B",
+                17,
+                bounce,
+                "rgba(255, 196, 20, 0.55)"
+              );
             } else {
-              ctx.fillStyle = isSpoken ? "#FFFFFF" : "#D6E2FF";
-              ctx.lineWidth = 5;
-              ctx.strokeStyle = "rgba(10, 8, 22, 0.65)";
-              ctx.strokeText(item.word, wx, wy + 2);
-              ctx.fillText(item.word, wx, wy + 2);
+              drawOutlinedWord(
+                w.text,
+                wordCenterX,
+                cy,
+                baseFont,
+                "#FFFFFF",
+                "#160D28",
+                15,
+                1.0,
+                "rgba(10, 6, 22, 0.8)"
+              );
             }
-            wx += item.width + spaceW;
+            cursorX += w.slotW + gapW;
           }
         }
         ctx.restore();
       }
 
-      function drawVignetteAndGrain() {
-        const vig = ctx.createRadialGradient(WIDTH / 2, HEIGHT * 0.48, WIDTH * 0.35, WIDTH / 2, HEIGHT * 0.5, HEIGHT * 0.75);
-        vig.addColorStop(0, "rgba(0,0,0,0)");
-        vig.addColorStop(1, "rgba(12, 10, 26, 0.30)");
-        ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-        if (state.paperTile) {
-          ctx.save();
-          const pat = ctx.createPattern(state.paperTile, "repeat");
-          if (pat) {
-            ctx.fillStyle = pat;
-            ctx.fillRect(0, 0, WIDTH, HEIGHT);
-          }
-          ctx.restore();
+      function deriveCoverHook(scriptData, rawTitle) {
+        const rawHook = String(scriptData?.thumbnail_hook || state.thumbnailHook || "").trim();
+        if (rawHook) {
+          const words = rawHook.replace(/[^\w\s'!?-]/g, "").split(/\s+/).filter(Boolean).slice(0, 5);
+          if (words.length >= 2) return words.join(" ").toUpperCase();
         }
+        const cleaned = String(rawTitle || "MAGICAL STORY TIME")
+          .replace(/\|.*$/, "")
+          .replace(/#shorts/gi, "")
+          .replace(/[^\w\s'!?-]/g, " ")
+          .trim();
+        const words = cleaned.split(/\s+/).filter(Boolean);
+        if (words.length <= 5) {
+          return words.join(" ").toUpperCase();
+        }
+        const stopWords = new Set(["and", "the", "of", "in", "a", "an", "to", "for", "with"]);
+        const contentWords = words.filter((w) => !stopWords.has(w.toLowerCase()));
+        const chosen = contentWords.length >= 3 ? contentWords.slice(0, 4) : words.slice(0, 5);
+        return chosen.join(" ").toUpperCase();
       }
 
-      function findActiveScene(timeSec) {
-        const lines = state.lines;
-        if (!lines || lines.length === 0) return { scene: null, prevScene: null, idx: 0 };
-
-        for (let i = 0; i < lines.length; i++) {
-          const sc = lines[i];
-          const nextStart = i + 1 < lines.length ? lines[i + 1].start : Infinity;
-          if (timeSec < nextStart) {
-            return { scene: sc, prevScene: i > 0 ? lines[i - 1] : null, idx: i };
-          }
-        }
-        return {
-          scene: lines[lines.length - 1],
-          prevScene: lines.length > 1 ? lines[lines.length - 2] : null,
-          idx: lines.length - 1,
-        };
-      }
-
-      function applyCameraMotion(motion, tScene, timeSec) {
-        const p = clamp(tScene / 2.5, 0, 1);
-        let scale = 1.0;
-        let tx = 0;
-        let ty = 0;
-        let rot = 0;
-
-        if (motion === "zoom_in") {
-          scale = lerp(1.0, 1.055, easeOutCubic(p));
-          ty = lerp(0, -16, easeOutCubic(p));
-        } else if (motion === "hero_push") {
-          scale = lerp(1.01, 1.045, easeOutCubic(p));
-          ty = lerp(0, -10, easeOutCubic(p));
-        } else if (motion === "pan_right") {
-          scale = 1.035;
-          tx = lerp(-18, 12, easeOutCubic(p));
-        } else if (motion === "celebrate_sway") {
-          scale = 1.03 + Math.sin(timeSec * 3.0) * 0.012;
-          rot = Math.sin(timeSec * 2.2) * 0.01;
-        } else {
-          scale = 1.02;
-          tx = Math.sin(timeSec * 1.1) * 10;
-          ty = Math.cos(timeSec * 0.9) * 6;
-        }
-
-        ctx.translate(WIDTH / 2 + tx, HEIGHT / 2 + ty);
-        ctx.rotate(rot);
-        ctx.scale(scale, scale);
-        ctx.translate(-WIDTH / 2, -HEIGHT / 2);
-      }
-
-      window.initCompositor = function initCompositor(config) {
-        const linesPayload = config && config.lines ? config.lines : config || {};
+      window.initCompositor = async function initCompositor(config) {
+        const linesPayload = (config && config.lines) || {};
         const scriptPayload = (config && config.script) || {};
-        const scriptScenes = Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : [];
         const rawLines = Array.isArray(linesPayload.lines)
           ? linesPayload.lines
           : Array.isArray(linesPayload)
           ? linesPayload
-          : scriptScenes;
+          : Array.isArray(scriptPayload.scenes)
+          ? scriptPayload.scenes
+          : [];
 
-        const mergedLines = rawLines.map((ln, i) => {
-          const scMeta = scriptScenes[i] || {};
-          return {
-            ...scMeta,
-            ...ln,
-            prop_cue: ln.prop_cue || scMeta.prop_cue || "none",
-            secondary_character: ln.secondary_character || scMeta.secondary_character || "none",
-            camera_motion: ln.camera_motion || scMeta.camera_motion || "gentle_drift",
-            mood_tone: ln.mood_tone || scMeta.mood_tone || "playful",
-          };
-        });
-
-        state.fps = Number(config?.fps || linesPayload.fps || 24);
-        state.totalDuration = Number(config?.totalDuration || linesPayload.total_duration || 40);
+        state.fps = Number(config?.fps || linesPayload.fps || 30);
+        state.totalDuration = Number(config?.totalDuration || linesPayload.total_duration || 36);
         state.title = String(config?.title || scriptPayload.title || linesPayload.title || "WonderTale Kids");
         state.moral = String(config?.moral || scriptPayload.moral || linesPayload.moral || "");
+        state.thumbnailHook = String(config?.thumbnail_hook || scriptPayload.thumbnail_hook || "");
         state.themePalette = String(
           config?.theme_palette || scriptPayload.theme_palette || linesPayload.theme_palette || "sunny_meadow"
         );
-        state.scenes = scriptScenes;
-        state.lines = mergedLines;
+        state.lines = rawLines;
+        state.scenes = Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : rawLines;
 
-        const rng = seededRng(202612);
-        state.stars = Array.from({ length: 75 }, () => ({
-          x: rng() * WIDTH,
-          y: 120 + rng() * 820,
-          r: 1.8 + rng() * 3.2,
-          speed: 1.5 + rng() * 2.5,
-          phase: rng() * Math.PI * 2,
-        }));
-        state.clouds = Array.from({ length: 5 }, (_, i) => ({
-          x: i * 260 + rng() * 90,
-          y: 290 + rng() * 260,
-          scale: 0.8 + rng() * 0.65,
-          speed: 9 + rng() * 11,
-        }));
-        state.particles = Array.from({ length: 28 }, () => ({
-          x: rng() * WIDTH,
-          y: 250 + rng() * 900,
-          r: 3 + rng() * 4.5,
-          vx: 0.6 + rng() * 1.2,
-          vy: 0.8 + rng() * 1.5,
-          phase: rng() * Math.PI * 2,
-        }));
-        state.paperTile = buildPaperGrainTile();
-        state.moonCanvas = buildCrescentMoonCanvas();
+        const imagesCfg = (config && config.images) || {};
+        state.coverImg = imagesCfg.cover ? await loadImage(imagesCfg.cover) : null;
+        state.shotImages = [];
+        const shotList = Array.isArray(imagesCfg.shot_scenes)
+          ? imagesCfg.shot_scenes
+          : Array.isArray(imagesCfg.shotScenes)
+          ? imagesCfg.shotScenes.map((s) => s.dataUrl)
+          : [];
+
+        if (shotList.length > 0) {
+          state.shotImages = await Promise.all(shotList.map((u) => (u ? loadImage(u) : Promise.resolve(null))));
+        }
+
         state.initialized = true;
-
         return {
           ok: true,
           width: WIDTH,
@@ -1720,161 +549,97 @@
           fps: state.fps,
           totalDuration: state.totalDuration,
           totalFrames: Math.max(1, Math.round(state.totalDuration * state.fps)),
+          shotsLoaded: state.shotImages.filter(Boolean).length,
           scenes: state.lines.length,
         };
       };
 
-      window.renderFrameToJpeg = function renderFrameToJpeg(timeSec, quality = 0.92) {
+      window.renderFrameToJpeg = function renderFrameToJpeg(timeSec, quality = 0.88) {
         if (!state.initialized) {
-          window.initCompositor({});
+          throw new Error("Compositor not initialized");
         }
-        const t = clamp(Number(timeSec) || 0, 0, state.totalDuration + 1);
-        const { scene, prevScene } = findActiveScene(t);
-        const bgSetting = (scene && scene.bg_setting) || state.themePalette;
-        const tScene = scene ? Math.max(0, t - Number(scene.start || 0)) : t;
+        const t = clamp(Number(timeSec) || 0, 0, state.totalDuration + 0.5);
+        const { scene } = drawFullScreenStorybookShot(t);
+        drawMagicalAtmosphere(t, scene?.bg_setting || state.themePalette);
+        drawKidsWordCaptions(scene, t);
 
-        ctx.save();
-        if (scene && scene.camera_motion) {
-          applyCameraMotion(scene.camera_motion, tScene, t);
-        }
-
-        if (prevScene && prevScene.bg_setting && prevScene.bg_setting !== bgSetting && tScene < 0.45) {
-          drawBackground(prevScene.bg_setting, t, 1.0);
-          drawBackground(bgSetting, t, clamp(tScene / 0.45, 0, 1));
-        } else {
-          drawBackground(bgSetting, t, 1.0);
-        }
-
-        if (scene) {
-          const secChar = scene.secondary_character && scene.secondary_character !== "none" && scene.secondary_character !== scene.character_key
-            ? scene.secondary_character
-            : null;
-          const mouthOpen = computeMouthOpen(scene, t);
-
-          if (secChar) {
-            drawCharacter(
-              secChar,
-              scene.emotion === "surprised" ? "curious" : "happy",
-              "wave_hello",
-              0.0,
-              t + 0.4,
-              tScene,
-              { x: 750, y: 1138, scale: 0.92 }
-            );
-            drawPropCue(scene.prop_cue, t, tScene);
-            drawCharacter(
-              scene.character_key || "fox_cub",
-              scene.emotion || "happy",
-              scene.action_preset || "bounce_talk",
-              mouthOpen,
-              t,
-              tScene,
-              { x: 375, y: 1126, scale: 1.04 }
-            );
-          } else {
-            drawPropCue(scene.prop_cue, t, tScene);
-            drawCharacter(
-              scene.character_key || "fox_cub",
-              scene.emotion || "happy",
-              scene.action_preset || "bounce_talk",
-              mouthOpen,
-              t,
-              tScene
-            );
-          }
-        }
-        ctx.restore();
-
-        drawTopHeader(t);
-        if (scene) {
-          drawCaptionBadge(scene.caption_badge, bgSetting, tScene);
-          drawSfxPop(scene.sfx_cue, tScene);
-        }
-        drawMoralBanner(t);
-        drawWordHighlightedCaptions(scene, t);
-        drawVignetteAndGrain();
-
-        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.92, 0.1, 1.0));
+        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.88, 0.1, 1.0));
       };
 
-      window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.94) {
+      window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.92) {
         if (!state.initialized) {
-          window.initCompositor({});
+          throw new Error("Compositor not initialized");
         }
-        const palette = state.themePalette || "sunny_meadow";
-        drawBackground(palette, 2.5, 1.0);
+        const heroImg = state.shotImages[0] || state.coverImg || getShotImage(0);
+        const pal = PALETTE_GLOWS[state.themePalette] || PALETTE_GLOWS.sunny_meadow;
 
-        const uniqueChars = [];
-        for (const sc of state.lines) {
-          if (sc.character_key && !uniqueChars.includes(sc.character_key)) {
-            uniqueChars.push(sc.character_key);
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        if (heroImg) {
+          drawImageCoverSafe(heroImg, 0, 0, WIDTH, HEIGHT, 1.04, 0, 0, 0.30);
+        }
+
+        drawMagicalAtmosphere(1.5, state.themePalette);
+
+        // Extra warm contrast wash at bottom-middle for cover title hook legibility (seamless to bottom edge)
+        const hookWash = ctx.createLinearGradient(0, 1100, 0, HEIGHT);
+        hookWash.addColorStop(0, "rgba(14, 10, 26, 0)");
+        hookWash.addColorStop(0.42, "rgba(14, 10, 26, 0.48)");
+        hookWash.addColorStop(0.82, "rgba(14, 10, 26, 0.68)");
+        hookWash.addColorStop(1, "rgba(14, 10, 26, 0.72)");
+        ctx.fillStyle = hookWash;
+        ctx.fillRect(0, 1100, WIDTH, HEIGHT - 1100);
+
+        const hookText = deriveCoverHook(
+          { thumbnail_hook: state.thumbnailHook },
+          state.title
+        );
+
+        function anyLineWiderThan(lines, size, maxW) {
+          ctx.save();
+          ctx.font = `900 ${size}px ${FONT_ROUNDED}`;
+          const tooWide = lines.some((l) => ctx.measureText(l).width > maxW);
+          ctx.restore();
+          return tooWide;
+        }
+
+        let fontSize = 98;
+        let hookLines = wrapLines(hookText, 900, `900 ${fontSize}px ${FONT_ROUNDED}`);
+        while (fontSize > 68 && (hookLines.length > 3 || (fontSize > 74 && anyLineWiderThan(hookLines, fontSize, 900)))) {
+          fontSize -= 6;
+          hookLines = wrapLines(hookText, 900, `900 ${fontSize}px ${FONT_ROUNDED}`);
+        }
+        hookLines = hookLines.slice(0, 3);
+
+        const stepY = Math.round(fontSize * 1.14);
+        const centerY = 1430;
+        const startY = centerY - ((hookLines.length - 1) * stepY) / 2;
+
+        for (let i = 0; i < hookLines.length; i++) {
+          const isHighlight = i === hookLines.length - 1;
+          let fillStyle = "#FFFFFF";
+          if (isHighlight) {
+            const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
+            grad.addColorStop(0, "#FFF468");
+            grad.addColorStop(0.55, "#FFC414");
+            grad.addColorStop(1, "#FF8A00");
+            fillStyle = grad;
           }
-        }
-        const hero = uniqueChars[0] || "fox_cub";
-        const sidekick = uniqueChars[1] || "sunny_bunny";
-        const coverProp = (state.lines.find((s) => s.prop_cue && s.prop_cue !== "none") || {}).prop_cue || "apple_basket";
-
-        drawCharacter(sidekick, "happy", "wave_hello", 0.0, 1.2, 1.2, { x: 775, y: 1175, scale: 0.92 });
-        drawPropCue(coverProp, 1.2, 1.2);
-        drawCharacter(hero, "happy", "celebrate", 0.35, 1.4, 1.4, { x: 365, y: 1205, scale: 1.20 });
-
-        ctx.save();
-        ctx.fillStyle = "#FFD54F";
-        ctx.strokeStyle = "#3E2723";
-        ctx.lineWidth = 6;
-        roundRectPath(ctx, 240, 120, 600, 74, 37);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#2A1F3D";
-        ctx.font = `900 34px ${FONT_STACK}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("WONDERTALE KIDS • MORAL STORY", WIDTH / 2, 159);
-
-        ctx.fillStyle = "rgba(24, 18, 48, 0.94)";
-        ctx.strokeStyle = "#FFD54F";
-        ctx.lineWidth = 7;
-        roundRectPath(ctx, 74, 245, 932, 315, 42);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.font = `900 64px ${FONT_STACK}`;
-        const titleLines = wrapLines(ctx, state.title || "WonderTale Kids", 830).slice(0, 3);
-        ctx.fillStyle = "#FFFFFF";
-        const lineH = 78;
-        const titleStartY = 402 - ((titleLines.length - 1) * lineH) / 2;
-        for (let i = 0; i < titleLines.length; i++) {
-          ctx.lineWidth = 10;
-          ctx.strokeStyle = "#140D26";
-          ctx.strokeText(titleLines[i], WIDTH / 2, titleStartY + i * lineH);
-          ctx.fillText(titleLines[i], WIDTH / 2, titleStartY + i * lineH);
+          drawOutlinedWord(
+            hookLines[i],
+            WIDTH / 2,
+            startY + i * stepY,
+            `900 ${fontSize}px ${FONT_ROUNDED}`,
+            fillStyle,
+            "#160B2A",
+            20,
+            1.0,
+            isHighlight ? "rgba(255, 196, 20, 0.45)" : "rgba(10, 5, 22, 0.9)"
+          );
         }
 
-        ctx.fillStyle = "rgba(255, 248, 225, 0.96)";
-        ctx.strokeStyle = "#FFB300";
-        ctx.lineWidth = 6;
-        roundRectPath(ctx, 90, 1470, 900, 150, 36);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = "#E65100";
-        ctx.font = `900 28px ${FONT_STACK}`;
-        ctx.fillText("STORY MORAL", WIDTH / 2, 1512);
-
-        ctx.fillStyle = "#3E2723";
-        ctx.font = `800 34px ${FONT_STACK}`;
-        const moralLines = wrapLines(ctx, state.moral || "", 820).slice(0, 2);
-        if (moralLines.length === 1) {
-          ctx.fillText(moralLines[0], WIDTH / 2, 1564);
-        } else if (moralLines.length >= 2) {
-          ctx.font = `800 30px ${FONT_STACK}`;
-          ctx.fillText(moralLines[0], WIDTH / 2, 1550);
-          ctx.fillText(moralLines[1], WIDTH / 2, 1588);
-        }
-        ctx.restore();
-
-        drawVignetteAndGrain();
-        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.94, 0.1, 1.0));
+        return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.92, 0.1, 1.0));
       };
     })();
   </script>

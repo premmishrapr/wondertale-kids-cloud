@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """WonderTale Kids — Narration & Soundtrack Engine (voice.py).
 
-Synthesizes per-scene narration via Edge-TTS (en-US-AnaNeural -> en-US-AriaNeural
--> en-GB-MaisieNeural -> gTTS -> FFmpeg synthetic fallback) with subtle
-emotion-aware prosody, trims silence cleanly, aligns WordBoundary timings to
-target 35-44s runtime, passes scene visual cues into data/lines.json, masters
-voice at -14 LUFS, and mixes with synthesized marimba/music-box + soft breeze
-bed and scene SFX into audio/mix.m4a (48kHz stereo AAC).
+Synthesizes per-scene narration via Edge-TTS (configurable TTS_VOICE, default
+en-US-AriaNeural -> en-US-AnaNeural -> en-US-JennyNeural -> en-GB-MaisieNeural
+-> gTTS; FFmpeg synthetic only when --synthetic is explicitly passed), trims
+silence cleanly, extracts & aligns WordBoundary timings to target 30-40s
+runtime, masters voice at -15 LUFS, verifies audible volume via volumedetect,
+and mixes with soft auto-ducked BGM + gentle chime SFX into audio/mix.m4a
+(48kHz stereo AAC 192k) + data/lines.json.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import wave
 from pathlib import Path
 from typing import Any
@@ -34,18 +36,22 @@ AUDIO_DIR = ROOT_DIR / "audio"
 DEFAULT_SCRIPT_PATH = DATA_DIR / "script.json"
 LINES_PATH = DATA_DIR / "lines.json"
 MIX_PATH = AUDIO_DIR / "mix.m4a"
+NARRATION_PATH = AUDIO_DIR / "narration.wav"
 
 SAMPLE_RATE = 48000
-EDGE_VOICES = [
-    "en-US-AnaNeural",
+DEFAULT_TTS_VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural").strip() or "en-US-AriaNeural"
+FALLBACK_EDGE_VOICES = [
     "en-US-AriaNeural",
+    "en-US-AnaNeural",
+    "en-US-JennyNeural",
     "en-GB-MaisieNeural",
 ]
-BASE_EDGE_RATE = "-3%"
-BASE_EDGE_PITCH = "+2Hz"
+EDGE_VOICES = [DEFAULT_TTS_VOICE] + [v for v in FALLBACK_EDGE_VOICES if v != DEFAULT_TTS_VOICE]
+EDGE_RATE = os.environ.get("TTS_RATE", "-4%").strip() or "-4%"
+EDGE_PITCH = os.environ.get("TTS_PITCH", "+2Hz").strip() or "+2Hz"
 
-TARGET_MIN_DURATION = 35.0
-TARGET_MAX_DURATION = 44.0
+TARGET_MIN_DURATION = 30.0
+TARGET_MAX_DURATION = 40.0
 
 
 def log(msg: str) -> None:
@@ -60,29 +66,71 @@ def run_ffmpeg(args: list[str]) -> None:
         raise RuntimeError(f"FFmpeg error ({' '.join(args[:6])}): {proc.stderr.strip()}")
 
 
+def probe_audio_duration(path: Path) -> float:
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffprobe failed on {path}: {proc.stderr.strip()}")
+    try:
+        return float(proc.stdout.strip())
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid ffprobe duration for {path}: {proc.stdout!r}") from exc
+
+
+def verify_audio_audible(
+    path: Path,
+    min_duration: float = 10.0,
+    min_mean_db: float = -40.0,
+    label: str = "audio",
+) -> dict[str, float]:
+    """Verify audio exists, exceeds min_duration, and passes ffmpeg volumedetect mean_volume."""
+    if not path.is_file() or path.stat().st_size < 1024:
+        raise RuntimeError(f"Missing or empty {label} audio file: {path}")
+
+    duration = probe_audio_duration(path)
+    if duration <= min_duration:
+        raise RuntimeError(
+            f"{label} duration {duration:.2f}s is not greater than required {min_duration:.1f}s ({path})"
+        )
+
+    proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    )
+    output = f"{proc.stdout}\n{proc.stderr}"
+    m_mean = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", output)
+    m_max = re.search(r"max_volume:\s*([-\d.]+)\s*dB", output)
+    if not m_mean:
+        raise RuntimeError(
+            f"ffmpeg volumedetect failed to report mean_volume for {label} ({path}); track may be silent/corrupt."
+        )
+
+    mean_db = float(m_mean.group(1))
+    max_db = float(m_max.group(1)) if m_max else mean_db
+    if mean_db <= min_mean_db:
+        raise RuntimeError(
+            f"{label} failed audible volume check: mean_volume={mean_db:.1f} dB <= {min_mean_db:.1f} dB ({path})"
+        )
+
+    log(f"Verified {label}: duration={duration:.2f}s, mean_volume={mean_db:.1f} dB, max_volume={max_db:.1f} dB")
+    return {"duration": duration, "mean_volume": mean_db, "max_volume": max_db}
+
+
 def wav_duration(path: Path) -> float:
     with wave.open(str(path), "rb") as wf:
         frames = wf.getnframes()
         rate = wf.getframerate()
         return frames / float(rate)
-
-
-def prosody_for_scene(scene: dict[str, Any], is_last_scene: bool) -> tuple[str, str]:
-    """Return subtle kids storytelling rate & pitch adjustments per scene emotion."""
-    emotion = str(scene.get("emotion", "happy")).strip().lower()
-    action = str(scene.get("action_preset", "")).strip().lower()
-
-    if is_last_scene or emotion == "caring":
-        return "-5%", "+1Hz"
-    if action == "celebrate" or emotion == "happy":
-        return "-1%", "+4Hz"
-    if emotion == "surprised":
-        return "+1%", "+5Hz"
-    if emotion == "curious":
-        return "-2%", "+3Hz"
-    if emotion == "determined":
-        return "-2%", "+2Hz"
-    return BASE_EDGE_RATE, BASE_EDGE_PITCH
 
 
 def build_proportional_word_timings(
@@ -92,10 +140,7 @@ def build_proportional_word_timings(
     tokens = [t for t in narration.strip().split() if t]
     if not tokens:
         return []
-    weights = [
-        max(2.0, len(re.sub(r"[^A-Za-z0-9]", "", t)) + (1.2 if t[-1] in ".!?," else 0.0))
-        for t in tokens
-    ]
+    weights = [max(2.0, len(re.sub(r"[^A-Za-z0-9]", "", t)) + (1.2 if t[-1] in ".!?," else 0.0)) for t in tokens]
     weight_sum = sum(weights)
     usable_start = min(0.03, total_dur * 0.05)
     usable_dur = max(0.05, total_dur - usable_start - min(0.04, total_dur * 0.05))
@@ -130,6 +175,7 @@ def align_boundaries_to_tokens(
         e = max(s + 0.03, min(trimmed_dur, float(b["end"])))
         clean_bounds.append({"text": str(b.get("text", "")).strip(), "start": s, "end": e})
 
+    # Exact or close match: map cleanly when counts align.
     if len(clean_bounds) == len(tokens):
         return [
             {
@@ -140,6 +186,7 @@ def align_boundaries_to_tokens(
             for tok, b in zip(tokens, clean_bounds)
         ]
 
+    # Greedy normalized string matching for hyphenated or split tokens.
     aligned: list[dict[str, Any]] = []
     b_idx = 0
     for idx, tok in enumerate(tokens):
@@ -153,13 +200,7 @@ def align_boundaries_to_tokens(
                 end_t = clean_bounds[b_idx]["end"]
                 accum += re.sub(r"[^a-z0-9]", "", clean_bounds[b_idx]["text"].lower())
                 b_idx += 1
-            aligned.append(
-                {
-                    "word": tok,
-                    "start": round(start_t, 3),
-                    "end": round(max(start_t + 0.04, end_t), 3),
-                }
-            )
+            aligned.append({"word": tok, "start": round(start_t, 3), "end": round(max(start_t + 0.04, end_t), 3)})
         else:
             prev_end = aligned[-1]["end"] if aligned else 0.0
             remaining_tokens = len(tokens) - idx
@@ -175,7 +216,7 @@ def align_boundaries_to_tokens(
     return aligned
 
 
-def detect_speech_bounds(wav_path: Path, threshold: int = 220) -> tuple[float, float]:
+def detect_speech_bounds(wav_path: Path, threshold: int = 240) -> tuple[float, float]:
     """Scan 16-bit mono PCM WAV to find exact speech start and end times."""
     with wave.open(str(wav_path), "rb") as wf:
         rate = wf.getframerate()
@@ -202,8 +243,8 @@ def detect_speech_bounds(wav_path: Path, threshold: int = 220) -> tuple[float, f
     if first_idx is None or last_idx is None:
         return 0.0, total_dur
 
-    trim_start = max(0.0, (first_idx / float(rate)) - 0.030)
-    trim_end = min(total_dur, (last_idx / float(rate)) + 0.055)
+    trim_start = max(0.0, (first_idx / float(rate)) - 0.025)
+    trim_end = min(total_dur, (last_idx / float(rate)) + 0.045)
     if trim_end - trim_start < 0.25:
         return 0.0, total_dur
     return trim_start, trim_end
@@ -221,7 +262,7 @@ def trim_scene_audio(
 
     trim_start, trim_end = detect_speech_bounds(decoded)
     trimmed_dur_est = max(0.25, trim_end - trim_start)
-    fade_out_start = max(0.0, trimmed_dur_est - 0.014)
+    fade_out_start = max(0.0, trimmed_dur_est - 0.012)
 
     run_ffmpeg(
         [
@@ -231,7 +272,7 @@ def trim_scene_audio(
             (
                 f"atrim=start={trim_start:.4f}:end={trim_end:.4f},"
                 "asetpts=PTS-STARTPTS,"
-                f"afade=t=in:st=0:d=0.010,afade=t=out:st={fade_out_start:.4f}:d=0.014"
+                f"afade=t=in:st=0:d=0.008,afade=t=out:st={fade_out_start:.4f}:d=0.012"
             ),
             "-ac",
             "1",
@@ -262,22 +303,20 @@ async def synthesize_edge_scene(
     text: str,
     voice: str,
     out_mp3: Path,
-    rate: str = BASE_EDGE_RATE,
-    pitch: str = BASE_EDGE_PITCH,
 ) -> list[dict[str, Any]]:
     import edge_tts
 
     sig = inspect.signature(edge_tts.Communicate.__init__).parameters
     kwargs: dict[str, Any] = {
-        "rate": rate,
-        "pitch": pitch,
+        "rate": EDGE_RATE,
+        "pitch": EDGE_PITCH,
     }
     if "boundary" in sig:
         kwargs["boundary"] = "WordBoundary"
     if "connect_timeout" in sig:
-        kwargs["connect_timeout"] = 10
+        kwargs["connect_timeout"] = 8
     if "receive_timeout" in sig:
-        kwargs["receive_timeout"] = 30
+        kwargs["receive_timeout"] = 25
 
     communicate = edge_tts.Communicate(text, voice, **kwargs)
     boundaries: list[dict[str, Any]] = []
@@ -322,6 +361,7 @@ def synthesize_ffmpeg_synthetic_scene(
         tokens = ["story"]
 
     rng = random.Random(seed + sum(ord(c) for c in text))
+    # ~0.34-0.46s per word so an 8-scene (~95 word) story lands comfortably around 37-42s.
     word_durs: list[float] = []
     for tok in tokens:
         syllable_est = max(1, len(re.sub(r"[^aeiouyAEIOUY]", "", tok)))
@@ -333,6 +373,7 @@ def synthesize_ffmpeg_synthetic_scene(
     gap = 0.045
     total_dur = sum(word_durs) + gap * max(0, len(tokens) - 1) + 0.04
 
+    # Build smooth amplitude modulation expression for FFmpeg aevalsrc matching each word envelope.
     boundaries: list[dict[str, Any]] = []
     env_terms: list[str] = []
     cursor = 0.02
@@ -425,6 +466,7 @@ def synthesize_background_bed(
     """Synthesize a gentle stereo marimba/music-box + soft breeze bed (48kHz)."""
     n_frames = int(round(total_duration * SAMPLE_RATE))
 
+    # Warm major pentatonic progressions tailored to storybook palette.
     palettes_notes = {
         "sunny_meadow": [523.25, 659.25, 783.99, 880.00, 1046.50, 880.00, 783.99, 659.25],
         "starry_night": [392.00, 493.88, 587.33, 783.99, 659.25, 587.33, 493.88, 440.00],
@@ -440,6 +482,7 @@ def synthesize_background_bed(
     left = [0.0] * n_frames
     right = [0.0] * n_frames
 
+    # Marimba + soft music-box plucks.
     num_steps = int(math.ceil(total_duration / step_sec))
     for s_idx in range(num_steps):
         start_sample = s_idx * step_samples
@@ -460,6 +503,7 @@ def synthesize_background_bed(
             t_k = k / float(SAMPLE_RATE)
             attack = min(1.0, k / (0.006 * SAMPLE_RATE))
             env = attack * math.exp(-t_k * 5.2)
+            # Warm wooden marimba fundamental + gentle bell harmonic.
             sample = env * (0.20 * math.sin(two_pi_f * k) + 0.06 * math.sin(two_pi_f2 * k))
             if bass_freq > 0.0:
                 bass_env = attack * math.exp(-t_k * 2.0)
@@ -468,11 +512,12 @@ def synthesize_background_bed(
             left[idx] += sample * l_gain
             right[idx] += sample * r_gain
 
+    # Soft filtered breeze pad (ultra-gentle low-passed pink-like drift).
     rng = random.Random(2026)
     lp_l = 0.0
     lp_r = 0.0
-    fade_in_samples = int(1.0 * SAMPLE_RATE)
-    fade_out_samples = int(1.2 * SAMPLE_RATE)
+    fade_in_samples = int(1.5 * SAMPLE_RATE)
+    fade_out_samples = int(2.0 * SAMPLE_RATE)
     for i in range(n_frames):
         wn_l = rng.uniform(-1.0, 1.0)
         wn_r = rng.uniform(-1.0, 1.0)
@@ -514,14 +559,7 @@ def synthesize_sfx_track(
     left = [0.0] * n_frames
     right = [0.0] * n_frames
 
-    def add_tone(
-        start_sec: float,
-        freq: float,
-        dur_sec: float,
-        amp: float,
-        pan: float = 0.5,
-        sweep_to: float | None = None,
-    ) -> None:
+    def add_tone(start_sec: float, freq: float, dur_sec: float, amp: float, pan: float = 0.5, sweep_to: float | None = None) -> None:
         s_idx = max(0, int(start_sec * SAMPLE_RATE))
         length = min(n_frames - s_idx, int(dur_sec * SAMPLE_RATE))
         if length <= 0:
@@ -544,20 +582,21 @@ def synthesize_sfx_track(
         cue = str(line.get("sfx_cue", "")).strip().upper()
         t0 = float(line["start"]) + 0.04
         if cue == "CHIME!":
-            add_tone(t0, 1046.50, 0.72, 0.21, pan=0.45)
-            add_tone(t0 + 0.08, 1318.51, 0.78, 0.19, pan=0.55)
-            add_tone(t0 + 0.16, 1567.98, 0.88, 0.17, pan=0.50)
+            add_tone(t0, 1046.50, 0.70, 0.20, pan=0.45)
+            add_tone(t0 + 0.08, 1318.51, 0.75, 0.18, pan=0.55)
+            add_tone(t0 + 0.16, 1567.98, 0.85, 0.16, pan=0.50)
         elif cue == "TWINKLE!":
             for n_i, f in enumerate((1318.5, 1568.0, 1760.0, 2093.0)):
-                add_tone(t0 + n_i * 0.065, f, 0.46, 0.15, pan=0.35 + n_i * 0.1)
+                add_tone(t0 + n_i * 0.065, f, 0.45, 0.14, pan=0.35 + n_i * 0.1)
         elif cue == "BOING!":
-            add_tone(t0, 280.0, 0.35, 0.25, pan=0.50, sweep_to=640.0)
+            add_tone(t0, 280.0, 0.34, 0.24, pan=0.50, sweep_to=620.0)
         elif cue == "POP!":
-            add_tone(t0, 540.0, 0.13, 0.25, pan=0.48, sweep_to=940.0)
-            add_tone(t0 + 0.05, 1174.66, 0.22, 0.13, pan=0.55)
+            add_tone(t0, 540.0, 0.13, 0.24, pan=0.48, sweep_to=920.0)
+            add_tone(t0 + 0.05, 1174.66, 0.22, 0.12, pan=0.55)
         elif idx == len(lines) - 1:
-            add_tone(t0, 1046.50, 0.68, 0.15, pan=0.45)
-            add_tone(t0 + 0.10, 1567.98, 0.78, 0.13, pan=0.55)
+            # Subtle warm chime on final moral scene even if cue omitted.
+            add_tone(t0, 1046.50, 0.65, 0.14, pan=0.45)
+            add_tone(t0 + 0.10, 1567.98, 0.75, 0.12, pan=0.55)
 
     pcm = bytearray(n_frames * 4)
     for i in range(n_frames):
@@ -577,29 +616,35 @@ def synthesize_all_scenes(
     work_dir: Path,
     force_synthetic: bool,
 ) -> tuple[list[Path], list[list[dict[str, Any]]], str]:
-    """Synthesize each scene with Edge-TTS chain -> gTTS -> FFmpeg synthetic fallback."""
+    """Synthesize each scene with Edge-TTS (3 retries per voice) -> gTTS (3 retries).
+
+    Never silently falls back to synthetic tones on normal runs; synthetic is used
+    only when force_synthetic=True (--synthetic / --offline-smoke).
+    """
     scene_wavs: list[Path] = []
     scene_words: list[list[dict[str, Any]]] = []
 
     backends: list[tuple[str, str]] = []
-    if not force_synthetic:
+    if force_synthetic:
+        backends.append(("synthetic", "ffmpeg-synthetic"))
+    else:
         for v in EDGE_VOICES:
             backends.append(("edge", v))
         backends.append(("gtts", "gTTS-en"))
-    backends.append(("synthetic", "ffmpeg-synthetic"))
 
     chosen_backend: tuple[str, str] | None = None
-    voice_used_label = "ffmpeg-synthetic"
+    voice_used_label = "ffmpeg-synthetic" if force_synthetic else DEFAULT_TTS_VOICE
 
     for idx, scene in enumerate(scenes):
-        narration = scene["narration"]
+        narration = str(scene.get("narration") or scene.get("text") or "").strip()
+        if not narration:
+            raise ValueError(f"Scene {idx} has empty narration text.")
         trimmed_wav = work_dir / f"scene_{idx:02d}.wav"
 
         raw_mp3 = work_dir / f"scene_{idx:02d}_raw.mp3"
         raw_wav = work_dir / f"scene_{idx:02d}_raw.wav"
         raw_bounds: list[dict[str, Any]] = []
         src_path: Path | None = None
-        rate_str, pitch_str = prosody_for_scene(scene, is_last_scene=(idx == len(scenes) - 1))
 
         candidate_order = (
             [chosen_backend] + [b for b in backends if b != chosen_backend]
@@ -607,13 +652,17 @@ def synthesize_all_scenes(
             else backends
         )
 
+        last_err: Exception | None = None
         for kind, name in candidate_order:
-            succeeded = False
-            for attempt in range(2):
+            attempts = 1 if kind == "synthetic" else 3
+            for attempt in range(1, attempts + 1):
                 try:
                     if kind == "edge":
                         raw_bounds = asyncio.run(
-                            synthesize_edge_scene(narration, name, raw_mp3, rate=rate_str, pitch=pitch_str)
+                            asyncio.wait_for(
+                                synthesize_edge_scene(narration, name, raw_mp3),
+                                timeout=30.0,
+                            )
                         )
                         src_path = raw_mp3
                     elif kind == "gtts":
@@ -624,20 +673,26 @@ def synthesize_all_scenes(
                         src_path = raw_wav
 
                     chosen_backend = (kind, name)
-                    voice_used_label = name
-                    succeeded = True
+                    voice_used_label = f"edge-tts:{name}" if kind == "edge" else name
                     break
                 except Exception as exc:
-                    if attempt == 0 and kind in ("edge", "gtts"):
-                        continue
-                    log(f"Scene {idx} TTS backend ({kind}:{name}) failed ({exc}); trying fallback.")
-            if succeeded:
+                    last_err = exc
+                    log(
+                        f"Scene {idx} TTS backend ({kind}:{name}, attempt {attempt}/{attempts}) failed: {exc}"
+                    )
+                    if attempt < attempts:
+                        time.sleep(1.2 * attempt)
+            if src_path is not None:
                 break
 
         if src_path is None:
-            raise RuntimeError(f"All TTS backends failed for scene {idx}.")
+            raise RuntimeError(
+                f"TTS narration synthesis failed for scene {idx} after 3-attempt retries across all real voice backends: {last_err}"
+            )
 
         dur, words = trim_scene_audio(src_path, trimmed_wav, raw_bounds, narration)
+        if dur < 0.25:
+            raise RuntimeError(f"Scene {idx} produced abnormally short audio ({dur:.3f}s)")
         scene_wavs.append(trimmed_wav)
         scene_words.append(words)
         log(f"Scene {idx} ({voice_used_label}): {dur:.2f}s, {len(words)} words")
@@ -654,44 +709,46 @@ def fit_timeline_and_build_voice(
     """Fit total duration into ~35-44s and concatenate scene WAVs + gaps cleanly."""
     durs = [wav_duration(p) for p in scene_wavs]
     n = len(scenes)
-    intro_pad = 0.42
-    outro_pad = 0.95
-    gaps = [0.52 if i in (n - 2, 2) else 0.36 for i in range(max(0, n - 1))]
+    intro_pad = 0.40
+    outro_pad = 0.90
+    gaps = [0.48 if i == n - 2 else 0.34 for i in range(max(0, n - 1))]
 
     total = intro_pad + sum(durs) + sum(gaps) + outro_pad
     log(f"Initial timeline duration: {total:.2f}s (speech={sum(durs):.2f}s)")
 
     if total < TARGET_MIN_DURATION:
+        # First expand pauses gently.
         intro_pad = 0.55
         outro_pad = 1.45
-        gaps = [0.66 if i in (n - 2, 2) else 0.52 for i in range(max(0, n - 1))]
+        gaps = [0.65 if i == n - 2 else 0.52 for i in range(max(0, n - 1))]
         total = intro_pad + sum(durs) + sum(gaps) + outro_pad
 
         if total < TARGET_MIN_DURATION:
-            target_speech = 37.2 - intro_pad - sum(gaps) - outro_pad
+            target_speech = 31.8 - intro_pad - sum(gaps) - outro_pad
             tempo = max(0.84, sum(durs) / max(1.0, target_speech))
             if tempo < 0.995:
-                log(f"Applying gentle atempo={tempo:.3f} to warm up pacing into 35-44s.")
+                log(f"Applying gentle atempo={tempo:.3f} to warm up pacing into 30-40s.")
                 for i in range(n):
                     durs[i], scene_words[i] = apply_atempo_scene(scene_wavs[i], tempo, scene_words[i])
             total = intro_pad + sum(durs) + sum(gaps) + outro_pad
             if total < TARGET_MIN_DURATION:
-                outro_pad += (TARGET_MIN_DURATION + 0.6) - total
+                outro_pad += (TARGET_MIN_DURATION + 0.5) - total
 
     elif total > TARGET_MAX_DURATION:
-        intro_pad = 0.25
-        outro_pad = 0.60
-        gaps = [0.28 if i == n - 2 else 0.18 for i in range(max(0, n - 1))]
+        intro_pad = 0.22
+        outro_pad = 0.55
+        gaps = [0.24 if i == n - 2 else 0.16 for i in range(max(0, n - 1))]
         total = intro_pad + sum(durs) + sum(gaps) + outro_pad
 
         if total > TARGET_MAX_DURATION:
-            target_speech = 41.8 - intro_pad - sum(gaps) - outro_pad
-            tempo = min(1.22, sum(durs) / max(1.0, target_speech))
+            target_speech = 38.2 - intro_pad - sum(gaps) - outro_pad
+            tempo = min(1.24, sum(durs) / max(1.0, target_speech))
             if tempo > 1.005:
-                log(f"Applying gentle atempo={tempo:.3f} to fit within 35-44s.")
+                log(f"Applying gentle atempo={tempo:.3f} to fit within 30-40s.")
                 for i in range(n):
                     durs[i], scene_words[i] = apply_atempo_scene(scene_wavs[i], tempo, scene_words[i])
 
+    # Build exact timeline + concat list.
     concat_entries: list[Path] = []
     intro_wav = work_dir / "pad_intro.wav"
     write_silence_wav(intro_wav, intro_pad, channels=1)
@@ -718,16 +775,13 @@ def fit_timeline_and_build_voice(
                 "sceneIndex": scene.get("sceneIndex", i),
                 "start": round(scene_start, 3),
                 "end": round(scene_end, 3),
-                "narration": scene["narration"],
-                "character_key": scene["character_key"],
-                "secondary_character": scene.get("secondary_character", "none"),
-                "emotion": scene["emotion"],
-                "action_preset": scene["action_preset"],
-                "bg_setting": scene["bg_setting"],
-                "prop_cue": scene.get("prop_cue", "none"),
-                "camera_motion": scene.get("camera_motion", "gentle_drift"),
-                "mood_tone": scene.get("mood_tone", "playful"),
-                "caption_badge": scene["caption_badge"],
+                "narration": str(scene.get("narration") or scene.get("text") or ""),
+                "character_key": scene.get("character_key", "fox_cub"),
+                "emotion": scene.get("emotion", "happy"),
+                "action_preset": scene.get("action_preset", "bounce_talk"),
+                "bg_setting": scene.get("bg_setting", "sunny_meadow"),
+                "visual_prompt": scene.get("visual_prompt", ""),
+                "caption_badge": scene.get("caption_badge", ""),
                 "sfx_cue": scene.get("sfx_cue", ""),
                 "words": shifted_words,
             }
@@ -778,8 +832,12 @@ def master_and_mix_audio(
     lines: list[dict[str, Any]],
     work_dir: Path,
     out_m4a: Path,
+    narration_out: Path = NARRATION_PATH,
 ) -> None:
-    """Master voice (-14 LUFS) and mix ducked music bed + chime SFX into 48kHz stereo AAC."""
+    """Master narration (-15 LUFS), verify audible speech, and mix soft ducked BGM + chimes."""
+    # Verify raw TTS narration track has real audible speech before adding BGM
+    verify_audio_audible(voice_raw_wav, min_duration=10.0, min_mean_db=-40.0, label="raw narration")
+
     voice_master_wav = work_dir / "voice_master.wav"
     music_bed_wav = work_dir / "music_bed.wav"
     sfx_wav = work_dir / "sfx.wav"
@@ -790,11 +848,11 @@ def master_and_mix_audio(
             str(voice_raw_wav),
             "-af",
             (
-                "highpass=f=85,"
-                "equalizer=f=240:t=q:w=1.2:g=1.4,"
-                "equalizer=f=3200:t=q:w=1.5:g=1.8,"
-                "acompressor=threshold=-20dB:ratio=2.5:attack=12:release=140:makeup=2dB,"
-                "loudnorm=I=-14:TP=-1.5:LRA=8"
+                "highpass=f=80,"
+                "equalizer=f=220:t=q:w=1.2:g=1.2,"
+                "equalizer=f=3400:t=q:w=1.4:g=1.5,"
+                "acompressor=threshold=-18dB:ratio=3:attack=10:release=140:makeup=3dB,"
+                "loudnorm=I=-15:TP=-1.5:LRA=9"
             ),
             "-ac",
             "2",
@@ -806,14 +864,19 @@ def master_and_mix_audio(
         ]
     )
 
+    narration_out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(voice_master_wav, narration_out)
+    verify_audio_audible(narration_out, min_duration=10.0, min_mean_db=-40.0, label="mastered narration")
+
     synthesize_background_bed(music_bed_wav, total_duration, palette)
     synthesize_sfx_track(sfx_wav, total_duration, lines)
 
+    fade_out_start = max(0.5, total_duration - 2.0)
     filter_complex = (
         "[0:a]asplit=2[v_sc][v_mix];"
-        "[1:a][v_sc]sidechaincompress=threshold=0.018:ratio=4.5:attack=30:release=320,"
-        "volume=0.28[bed_ducked];"
-        "[2:a]volume=0.42[sfx_lvl];"
+        f"[1:a]afade=t=in:st=0:d=1.5,afade=t=out:st={fade_out_start:.3f}:d=2.0,volume=0.13[bed_soft];"
+        "[bed_soft][v_sc]sidechaincompress=threshold=0.012:ratio=6:attack=15:release=280:makeup=1[bed_ducked];"
+        "[2:a]volume=0.24[sfx_lvl];"
         "[v_mix][bed_ducked][sfx_lvl]amix=inputs=3:duration=first:normalize=0,"
         "alimiter=limit=0.93[out]"
     )
@@ -841,13 +904,14 @@ def master_and_mix_audio(
             str(out_m4a),
         ]
     )
+    verify_audio_audible(out_m4a, min_duration=10.0, min_mean_db=-40.0, label="mixed audio (mix.m4a)")
     log(f"Mastered and mixed audio to {out_m4a}")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="WonderTale Kids voice & audio pipeline")
     parser.add_argument("--script", type=Path, default=DEFAULT_SCRIPT_PATH, help="Path to data/script.json")
-    parser.add_argument("--fps", type=int, default=24, help="Target video FPS (default 24)")
+    parser.add_argument("--fps", type=int, default=int(os.environ.get("RENDER_FPS", "30") or "30"), help="Target video FPS (default 30)")
     parser.add_argument("--synthetic", action="store_true", help="Force FFmpeg synthetic speech fallback")
     return parser.parse_args()
 
@@ -859,6 +923,18 @@ def main() -> int:
 
     script = json.loads(args.script.read_text(encoding="utf-8"))
     scenes = script.get("scenes", [])
+    if not scenes and isinstance(script.get("lines"), list):
+        scenes = [
+            {
+                "sceneIndex": i,
+                "narration": ln if isinstance(ln, str) else ln.get("narration", ln.get("text", "")),
+                "character_key": ln.get("character_key", "fox_cub") if isinstance(ln, dict) else "fox_cub",
+                "emotion": ln.get("emotion", "happy") if isinstance(ln, dict) else "happy",
+                "action_preset": ln.get("action_preset", "bounce_talk") if isinstance(ln, dict) else "bounce_talk",
+                "bg_setting": ln.get("bg_setting", script.get("theme_palette", "sunny_meadow")) if isinstance(ln, dict) else script.get("theme_palette", "sunny_meadow"),
+            }
+            for i, ln in enumerate(script["lines"])
+        ]
     if not scenes:
         raise ValueError("Script JSON contains no scenes.")
 

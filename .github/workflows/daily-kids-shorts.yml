@@ -29,6 +29,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: wondertale-kids-shorts
+  cancel-in-progress: false
+
 jobs:
   produce-and-publish:
     runs-on: ubuntu-latest
@@ -61,7 +65,7 @@ jobs:
           which google-chrome || which chromium || which chromium-browser
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install --upgrade -r requirements.txt
 
       - name: Install Node dependencies
         run: |
@@ -73,10 +77,15 @@ jobs:
 
       - name: Run WonderTale Kids Shorts pipeline
         env:
+          RENDER_FPS: "30"
+          WORKERS: "2"
+          MADE_FOR_KIDS: "false"
+          TTS_VOICE: ${{ vars.TTS_VOICE || 'en-US-AriaNeural' }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID }}
           SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || 'Stories Queue' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN || secrets.GOOGLE_REFRESH_TOKEN }}
