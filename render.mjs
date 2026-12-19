@@ -41,15 +41,15 @@ function fileToDataUrl(filePath) {
   return `data:${mime};base64,${b64}`;
 }
 
-function loadStorybookImagesPayload(sceneCount) {
+function loadStorybookImagesPayload(sceneCount, manifestPath = MANIFEST_PATH) {
   const payload = {
     cover: null,
     shotScenes: [],
     shot_scenes: [],
   };
 
-  if (fs.existsSync(MANIFEST_PATH)) {
-    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     payload.cover = fileToDataUrl(manifest.cover_path);
     if (Array.isArray(manifest.shot_scenes)) {
       payload.shotScenes = manifest.shot_scenes.map((sc) => ({
@@ -83,14 +83,32 @@ function log(msg) {
 }
 
 function parseCliArgs(argv) {
-  const args = { workers: null, quality: 0.88 };
+  const args = {
+    workers: null,
+    quality: 0.88,
+    width: 1080,
+    height: 1920,
+    compositor: COMPOSITOR_PATH,
+    script: SCRIPT_PATH,
+    lines: LINES_PATH,
+    audio: MIX_PATH,
+    manifest: MANIFEST_PATH,
+    outVideo: VIDEO_OUT,
+    outThumb: THUMB_OUT,
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--workers" && argv[i + 1]) {
-      args.workers = Number(argv[++i]);
-    } else if (a === "--quality" && argv[i + 1]) {
-      args.quality = Number(argv[++i]);
-    }
+    if (a === "--workers" && argv[i + 1]) args.workers = Number(argv[++i]);
+    else if (a === "--quality" && argv[i + 1]) args.quality = Number(argv[++i]);
+    else if (a === "--width" && argv[i + 1]) args.width = Math.max(640, Number(argv[++i]) || 1080);
+    else if (a === "--height" && argv[i + 1]) args.height = Math.max(480, Number(argv[++i]) || 1920);
+    else if (a === "--compositor" && argv[i + 1]) args.compositor = path.resolve(__dirname, argv[++i]);
+    else if (a === "--script" && argv[i + 1]) args.script = path.resolve(__dirname, argv[++i]);
+    else if (a === "--lines" && argv[i + 1]) args.lines = path.resolve(__dirname, argv[++i]);
+    else if (a === "--audio" && argv[i + 1]) args.audio = path.resolve(__dirname, argv[++i]);
+    else if (a === "--manifest" && argv[i + 1]) args.manifest = path.resolve(__dirname, argv[++i]);
+    else if (a === "--out-video" && argv[i + 1]) args.outVideo = path.resolve(__dirname, argv[++i]);
+    else if (a === "--out-thumb" && argv[i + 1]) args.outThumb = path.resolve(__dirname, argv[++i]);
   }
   return args;
 }
@@ -178,7 +196,7 @@ function decodeDataUrlToBuffer(dataUrl) {
   return buf;
 }
 
-async function createWorker(executablePath, compositorUrl, config) {
+async function createWorker(executablePath, compositorUrl, config, width = 1080, height = 1920) {
   const browser = await puppeteer.launch({
     executablePath,
     headless: true,
@@ -203,7 +221,7 @@ async function createWorker(executablePath, compositorUrl, config) {
       console.error(`[render] Browser console.error: ${msg.text()}`);
     }
   });
-  await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
+  await page.setViewport({ width, height, deviceScaleFactor: 1 });
   await page.goto(compositorUrl, { waitUntil: "load" });
   await page.evaluate(async () => {
     if (document.fonts && document.fonts.ready) {
@@ -227,21 +245,22 @@ async function writeChunk(stream, buffer) {
 async function main() {
   const cli = parseCliArgs(process.argv);
 
-  if (!fs.existsSync(LINES_PATH)) {
-    throw new Error(`Missing lines timing file: ${LINES_PATH}`);
+  if (!fs.existsSync(cli.lines)) {
+    throw new Error(`Missing lines timing file: ${cli.lines}`);
   }
-  if (!fs.existsSync(MIX_PATH) || fs.statSync(MIX_PATH).size < 10240) {
-    throw new Error(`Missing or empty mixed audio file: ${MIX_PATH}`);
+  if (!fs.existsSync(cli.audio) || fs.statSync(cli.audio).size < 10240) {
+    throw new Error(`Missing or empty mixed audio file: ${cli.audio}`);
   }
-  if (!fs.existsSync(COMPOSITOR_PATH)) {
-    throw new Error(`Missing compositor HTML: ${COMPOSITOR_PATH}`);
+  if (!fs.existsSync(cli.compositor)) {
+    throw new Error(`Missing compositor HTML: ${cli.compositor}`);
   }
 
-  fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(cli.outVideo), { recursive: true });
+  fs.mkdirSync(path.dirname(cli.outThumb), { recursive: true });
 
-  const linesData = JSON.parse(fs.readFileSync(LINES_PATH, "utf8"));
-  const scriptData = fs.existsSync(SCRIPT_PATH)
-    ? JSON.parse(fs.readFileSync(SCRIPT_PATH, "utf8"))
+  const linesData = JSON.parse(fs.readFileSync(cli.lines, "utf8"));
+  const scriptData = fs.existsSync(cli.script)
+    ? JSON.parse(fs.readFileSync(cli.script, "utf8"))
     : {};
 
   const fps = Number(process.env.RENDER_FPS || linesData.fps || 30);
@@ -255,15 +274,15 @@ async function main() {
   const numWorkers = Math.max(1, Math.min(4, requestedWorkers));
 
   const sceneCount = (linesData.lines || scriptData.scenes || []).length;
-  const imagesPayload = loadStorybookImagesPayload(sceneCount);
+  const imagesPayload = loadStorybookImagesPayload(sceneCount, cli.manifest);
   if (!imagesPayload.shot_scenes.some(Boolean)) {
     throw new Error(
-      `No 3D storybook shot images found in ${MANIFEST_PATH} or ${SHOTS_DIR}. Run scripts/generate_storybook_shots.py first.`
+      `No 3D storybook shot images found in ${cli.manifest} or ${SHOTS_DIR}. Run scripts/generate_storybook_shots.py first.`
     );
   }
 
   const executablePath = detectChromeExecutable();
-  const compositorUrl = pathToFileURL(COMPOSITOR_PATH).href;
+  const compositorUrl = pathToFileURL(cli.compositor).href;
   const config = {
     fps,
     totalDuration,
@@ -277,7 +296,7 @@ async function main() {
   };
 
   log(
-    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${totalDuration.toFixed(2)}s, ${imagesPayload.shot_scenes.filter(Boolean).length} shots loaded)`
+    `Launching ${numWorkers} Puppeteer worker(s) using ${executablePath} (${totalFrames} frames @ ${fps}fps, ${cli.width}x${cli.height}, ${totalDuration.toFixed(2)}s, ${imagesPayload.shot_scenes.filter(Boolean).length} shots loaded)`
   );
 
   const workers = [];
@@ -286,15 +305,15 @@ async function main() {
 
   try {
     const launched = await Promise.all(
-      Array.from({ length: numWorkers }, () => createWorker(executablePath, compositorUrl, config))
+      Array.from({ length: numWorkers }, () => createWorker(executablePath, compositorUrl, config, cli.width, cli.height))
     );
     workers.push(...launched);
 
     // Render cover thumbnail from primary worker
     const coverDataUrl = await workers[0].page.evaluate(() => window.renderCoverToJpeg(0.92));
     const coverBuf = decodeDataUrlToBuffer(coverDataUrl);
-    fs.writeFileSync(THUMB_OUT, coverBuf);
-    log(`Saved thumbnail: ${THUMB_OUT} (${(coverBuf.length / 1024).toFixed(1)} KB)`);
+    fs.writeFileSync(cli.outThumb, coverBuf);
+    log(`Saved thumbnail: ${cli.outThumb} (${(coverBuf.length / 1024).toFixed(1)} KB)`);
 
     // Spawn FFmpeg video + audio muxer receiving MJPEG stream on stdin
     const ffmpegArgs = [
@@ -311,7 +330,7 @@ async function main() {
       "-i",
       "pipe:0",
       "-i",
-      MIX_PATH,
+      cli.audio,
       "-map",
       "0:v:0",
       "-map",
@@ -339,7 +358,7 @@ async function main() {
       "-ac",
       "2",
       "-shortest",
-      VIDEO_OUT,
+      cli.outVideo,
     ];
 
     ffmpegProc = spawn("ffmpeg", ffmpegArgs, {

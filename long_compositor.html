@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, initial-scale=1.0" />
+    <title>WonderTale Kids — 16:9 Long Story Compositor</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0d1324;
+        font-family: "Trebuchet MS", "Nunito", "Segoe UI", Arial, sans-serif;
+      }
+      canvas { display: block; width: 1920px; height: 1080px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <script>
+      const WIDTH = 1920;
+      const HEIGHT = 1080;
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const PALETTES = {
+        sunny_meadow: { bgTop: "#13293d", bgBot: "#1b4332", accent: "#FFD166", badge: "#FF9F1C" },
+        starry_night: { bgTop: "#0b132b", bgBot: "#1c2541", accent: "#7BDFF2", badge: "#5E60CE" },
+        cozy_cottage: { bgTop: "#2b1917", bgBot: "#4a2511", accent: "#FFB703", badge: "#FB8500" },
+        magic_woods: { bgTop: "#0f292f", bgBot: "#184e4a", accent: "#80FFDB", badge: "#06D6A0" },
+      };
+
+      const state = {
+        fps: 24,
+        totalDuration: 180,
+        title: "WonderTale Kids Story",
+        series: "WonderTale Classics",
+        moral: "",
+        thumbnailHook: "MAGICAL STORY TIME",
+        themePalette: "sunny_meadow",
+        lines: [],
+        scenes: [],
+        images: [],
+        coverImg: null,
+        particles: [],
+      };
+
+      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+      function easeInOut(x) { const t = clamp(x, 0, 1); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+      function loadImage(src) {
+        return new Promise((resolve) => {
+          if (!src) return resolve(null);
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      function initParticles() {
+        state.particles = [];
+        for (let i = 0; i < 42; i++) {
+          state.particles.push({
+            x: ((i * 197) % WIDTH),
+            y: ((i * 131) % HEIGHT),
+            r: 1.8 + (i % 4) * 1.1,
+            speed: 12 + (i % 5) * 6,
+            phase: i * 0.7,
+          });
+        }
+      }
+
+      function drawCoverImage(img, zoom, panX, panY) {
+        if (!img) return;
+        const iw = img.naturalWidth || img.width || WIDTH;
+        const ih = img.naturalHeight || img.height || HEIGHT;
+        const baseScale = Math.max(WIDTH / iw, HEIGHT / ih);
+        const dw = iw * baseScale * zoom;
+        const dh = ih * baseScale * zoom;
+        const dx = (WIDTH - dw) * 0.5 + panX;
+        const dy = (HEIGHT - dh) * 0.5 + panY;
+        ctx.drawImage(img, dx, dy, dw, dh);
+      }
+
+      function roundRectPath(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function drawSubtitles(activeLine, t, pal) {
+        if (!activeLine || !activeLine.text) return;
+        const words = String(activeLine.text).trim().split(/\s+/).filter(Boolean);
+        if (!words.length) return;
+        const start = Number(activeLine.start || 0);
+        const end = Math.max(start + 0.5, Number(activeLine.end || start + 3));
+        const prog = clamp((t - start) / (end - start), 0, 1);
+        const activeWordIdx = Math.min(words.length - 1, Math.floor(prog * words.length));
+
+        ctx.save();
+        ctx.font = '800 44px "Trebuchet MS", "Nunito", Arial, sans-serif';
+        ctx.textBaseline = "middle";
+
+        // Wrap into max 2 lines
+        const maxLineW = 1480;
+        const lines = [];
+        let cur = [];
+        let curW = 0;
+        const spaceW = ctx.measureText(" ").width;
+        words.forEach((w, idx) => {
+          const ww = ctx.measureText(w).width;
+          if (cur.length && curW + spaceW + ww > maxLineW) {
+            lines.push(cur);
+            cur = [{ word: w, w: ww, idx }];
+            curW = ww;
+          } else {
+            if (cur.length) curW += spaceW;
+            cur.push({ word: w, w: ww, idx });
+            curW += ww;
+          }
+        });
+        if (cur.length) lines.push(cur);
+
+        const boxH = lines.length * 58 + 34;
+        const maxMeasured = Math.max(...lines.map((ln) => ln.reduce((s, item, i) => s + item.w + (i > 0 ? spaceW : 0), 0)));
+        const boxW = Math.min(1620, maxMeasured + 76);
+        const boxX = (WIDTH - boxW) * 0.5;
+        const boxY = HEIGHT - boxH - 42;
+
+        ctx.fillStyle = "rgba(10, 16, 32, 0.72)";
+        roundRectPath(boxX, boxY, boxW, boxH, 24);
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.stroke();
+
+        lines.forEach((ln, lIdx) => {
+          const lineW = ln.reduce((s, item, i) => s + item.w + (i > 0 ? spaceW : 0), 0);
+          let cursorX = (WIDTH - lineW) * 0.5;
+          const cy = boxY + 46 + lIdx * 58;
+          ln.forEach((item, i) => {
+            if (i > 0) cursorX += spaceW;
+            ctx.lineWidth = 7;
+            ctx.strokeStyle = "rgba(8, 12, 24, 0.95)";
+            ctx.strokeText(item.word, cursorX, cy);
+            ctx.fillStyle = item.idx === activeWordIdx ? pal.accent : "#FFFFFF";
+            ctx.fillText(item.word, cursorX, cy);
+            cursorX += item.w;
+          });
+        });
+        ctx.restore();
+      }
+
+      window.initCompositor = async function initCompositor(config) {
+        const linesPayload = config.lines || {};
+        const scriptPayload = config.script || {};
+        state.fps = Number(config.fps || linesPayload.fps || 24);
+        state.totalDuration = Number(config.totalDuration || linesPayload.total_duration || 180);
+        state.title = String(scriptPayload.title || "WonderTale Kids");
+        state.series = String(scriptPayload.series || "WonderTale Classics");
+        state.moral = String(scriptPayload.moral || "");
+        state.thumbnailHook = String(scriptPayload.thumbnail_hook || "MAGICAL STORY TIME");
+        state.themePalette = String(scriptPayload.theme_palette || "sunny_meadow");
+        state.lines = Array.isArray(linesPayload.lines) ? linesPayload.lines : [];
+        state.scenes = Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : [];
+
+        const rawShots = Array.isArray(config.images?.shot_scenes) ? config.images.shot_scenes : [];
+        state.images = await Promise.all(rawShots.map((src) => loadImage(src)));
+        state.coverImg = (await loadImage(config.images?.cover)) || state.images[0] || null;
+        initParticles();
+        return { ok: true, scenes: state.scenes.length, images: state.images.filter(Boolean).length };
+      };
+
+      window.renderFrameAtTime = function renderFrameAtTime(t) {
+        const pal = PALETTES[state.themePalette] || PALETTES.sunny_meadow;
+        const bg = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        bg.addColorStop(0, pal.bgTop);
+        bg.addColorStop(1, pal.bgBot);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        let activeIdx = 0;
+        for (let i = 0; i < state.lines.length; i++) {
+          const ln = state.lines[i];
+          if (t >= Number(ln.start || 0)) activeIdx = i;
+        }
+        const activeLine = state.lines[activeIdx] || { start: 0, end: state.totalDuration, text: "" };
+        const shotDur = Math.max(1, Number(activeLine.end || state.totalDuration) - Number(activeLine.start || 0));
+        const localP = clamp((t - Number(activeLine.start || 0)) / shotDur, 0, 1);
+
+        const img = state.images[activeIdx % Math.max(1, state.images.length)] || state.coverImg;
+        const dir = activeIdx % 2 === 0 ? 1 : -1;
+        const zoom = 1.03 + easeInOut(localP) * 0.06;
+        const panX = dir * (-18 + localP * 36);
+        const panY = -8 + Math.sin(localP * Math.PI) * 10;
+        drawCoverImage(img, zoom, panX, panY);
+
+        // Soft bottom gradient for subtitle legibility
+        const grad = ctx.createLinearGradient(0, HEIGHT * 0.62, 0, HEIGHT);
+        grad.addColorStop(0, "rgba(8, 12, 24, 0)");
+        grad.addColorStop(1, "rgba(8, 12, 24, 0.62)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, HEIGHT * 0.62, WIDTH, HEIGHT * 0.38);
+
+        // Gentle magical sparkles
+        ctx.save();
+        for (const p of state.particles) {
+          const px = (p.x + t * p.speed * 0.5) % WIDTH;
+          const py = (p.y - t * p.speed + HEIGHT * 10) % HEIGHT;
+          const alpha = 0.25 + 0.35 * Math.sin(t * 2.2 + p.phase);
+          ctx.fillStyle = `rgba(255, 245, 200, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Top-left chapter badge
+        const scene = state.scenes[activeIdx] || {};
+        const badgeText = String(scene.caption_badge || `CHAPTER ${activeIdx + 1}`).toUpperCase();
+        ctx.save();
+        ctx.font = '800 26px "Trebuchet MS", Arial, sans-serif';
+        const bw = ctx.measureText(badgeText).width + 52;
+        ctx.fillStyle = "rgba(12, 18, 36, 0.72)";
+        roundRectPath(44, 36, bw, 52, 26);
+        ctx.fill();
+        ctx.strokeStyle = pal.accent;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = pal.accent;
+        ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, 70, 63);
+        ctx.restore();
+
+        drawSubtitles(activeLine, t, pal);
+
+        // Top progress bar
+        ctx.fillStyle = "rgba(255,255,255,0.18)";
+        ctx.fillRect(0, 0, WIDTH, 6);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(0, 0, WIDTH * clamp(t / Math.max(1, state.totalDuration), 0, 1), 6);
+      };
+
+      window.renderThumbnail = function renderThumbnail() {
+        const pal = PALETTES[state.themePalette] || PALETTES.sunny_meadow;
+        drawCoverImage(state.coverImg, 1.04, 0, 0);
+
+        const grad = ctx.createLinearGradient(0, HEIGHT * 0.55, 0, HEIGHT);
+        grad.addColorStop(0, "rgba(8, 12, 26, 0)");
+        grad.addColorStop(1, "rgba(8, 12, 26, 0.88)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, HEIGHT * 0.55, WIDTH, HEIGHT * 0.45);
+
+        // Top-left series pill
+        ctx.save();
+        const pill = `${state.series.toUpperCase()} • BEDTIME STORY`;
+        ctx.font = '800 30px "Trebuchet MS", Arial, sans-serif';
+        const pw = ctx.measureText(pill).width + 56;
+        ctx.fillStyle = pal.badge;
+        roundRectPath(56, 48, pw, 60, 30);
+        ctx.fill();
+        ctx.fillStyle = "#111827";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pill, 84, 79);
+
+        // Bold bottom hook text (never covering top/center characters)
+        const hook = String(state.thumbnailHook || state.title || "MAGICAL STORY").toUpperCase();
+        ctx.font = '900 84px "Trebuchet MS", Arial, sans-serif';
+        ctx.textAlign = "center";
+        ctx.lineWidth = 14;
+        ctx.strokeStyle = "rgba(8, 12, 26, 0.96)";
+        ctx.strokeText(hook, WIDTH * 0.5, HEIGHT - 105);
+        ctx.fillStyle = "#FFD166";
+        ctx.fillText(hook, WIDTH * 0.5, HEIGHT - 105);
+        ctx.restore();
+      };
+
+      window.renderFrameToJpeg = function renderFrameToJpeg(t, quality = 0.88) {
+        window.renderFrameAtTime(t);
+        return canvas.toDataURL("image/jpeg", quality);
+      };
+
+      window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.92) {
+        window.renderThumbnail();
+        return canvas.toDataURL("image/jpeg", quality);
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,130 @@
+name: Weekly WonderTale Kids Long-Form Stories (2x/Week)
+
+on:
+  schedule:
+    # Twice weekly for US Kids & Family peak viewing:
+    # Wednesday & Saturday 21:00 UTC (4:00 PM EST / 5:00 PM EDT)
+    - cron: '0 21 * * 3,6'
+  workflow_dispatch:
+    inputs:
+      saga_id:
+        description: "Optional curated story ID (leave blank for next unpublished story)"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Render 16:9 video & thumbnail without uploading to YouTube"
+        required: false
+        type: boolean
+        default: false
+      privacy_status:
+        description: "YouTube video privacy status"
+        required: false
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+        default: public
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wondertale-kids-long
+  cancel-in-progress: false
+
+jobs:
+  produce-and-publish-long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Verify FFmpeg, fonts, and Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation fonts-dejavu-core
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
+          fi
+          ffmpeg -version | head -n 2
+          which google-chrome || which chromium || which chromium-browser
+
+      - name: Install Python dependencies
+        run: pip install --upgrade -r requirements.txt
+
+      - name: Install Node dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run WonderTale Kids 16:9 Long-Form Pipeline
+        env:
+          RENDER_FPS: "24"
+          WORKERS: "2"
+          MADE_FOR_KIDS: "false"
+          MAX_UNIQUE_AI_SHOTS: "14"
+          TTS_VOICE: ${{ vars.TTS_VOICE || 'en-US-AriaNeural' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: ${{ vars.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.1-pro-preview' }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN || secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
+          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'WonderTale Kids' }}
+          SAGA_ID: ${{ github.event.inputs.saga_id || '' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          PRIVACY_STATUS: ${{ github.event.inputs.privacy_status || 'public' }}
+        run: python long_story.py
+
+      - name: Upload long-form artifacts (dry-run or failure)
+        if: failure() || github.event.inputs.dry_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wondertale-long-${{ github.run_number }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            output/long_story.mp4
+            output/long_thumbnail.jpg
+            data/long_script.json
+            data/lines.json
+            data/long_assets_manifest.json
+
+      - name: Commit and push published_long.json if updated
+        if: success() && github.event.inputs.dry_run != 'true'
+        run: |
+          if [ ! -f published_long.json ] || git diff --quiet published_long.json; then
+            echo "No changes to published_long.json; skipping commit."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add published_long.json
+            git commit -m "chore: record published WonderTale Kids Long Story [skip ci]"
+            git pull --rebase --autostash
+            git push
+          fi
