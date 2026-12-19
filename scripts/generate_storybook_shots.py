@@ -363,7 +363,7 @@ def fetch_cloudflare_shot(
                 except Exception:
                     pass
                 log(f"WARN Cloudflare {model_id} ({out_path.name}, attempt {attempt}): HTTP {exc.code} {err_txt}")
-                if exc.code in (401, 403, 404):
+                if exc.code in (401, 403, 404) or (exc.code == 429 and ("neurons" in err_txt.lower() or "4006" in err_txt)):
                     break
                 time.sleep(3.0 * attempt)
             except Exception as exc:
@@ -545,8 +545,8 @@ def generate_storybook_shots(
 
     max_unique_shots = _resolve_max_unique_shots(len(raw_scenes))
     log(
-        f"Episode has {len(raw_scenes)} shots; capping unique Pollinations requests at "
-        f"MAX_UNIQUE_AI_SHOTS={max_unique_shots} ({SHOT_WIDTH}x{SHOT_HEIGHT})."
+        f"Episode has {len(raw_scenes)} shots; capping unique requests at "
+        f"MAX_UNIQUE_AI_SHOTS={max_unique_shots} ({width}x{height})."
     )
 
     shot_scenes: list[dict[str, Any]] = []
@@ -612,7 +612,7 @@ def generate_storybook_shots(
                     )
                 except Exception as exc:
                     log(f"WARN Cloudflare failed for {out_path.name} ({exc}); falling back to legacy Pollinations.")
-                    if idx == 0 and any(tok in str(exc) for tok in ("401", "403")):
+                    if any(tok in str(exc) for tok in ("401", "403", "429")):
                         rate_state["skip_cloudflare"] = True
 
             # 3) Legacy Pollinations sana fallback
