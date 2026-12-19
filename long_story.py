@@ -29,6 +29,36 @@ LONG_VIDEO_PATH = OUTPUT_DIR / "long_story.mp4"
 LONG_THUMB_PATH = OUTPUT_DIR / "long_thumbnail.jpg"
 LONG_COMPOSITOR_PATH = ROOT_DIR / "long_compositor.html"
 
+CHARACTER_NAMES = {
+    "fox_cub": "Rusty Fox",
+    "little_bear": "Barnaby Bear",
+    "wise_owl": "Wise Owl",
+    "sunny_bunny": "Sunny Bunny",
+    "star_buddy": "Star Buddy",
+}
+
+CHARACTER_VISUALS = {
+    "fox_cub": "cute little orange fox cub with fluffy white-tipped tail and big expressive amber eyes",
+    "little_bear": "adorable fluffy brown bear cub with soft rounded ears and warm friendly smile",
+    "wise_owl": "charming round wise owl with fluffy cream-and-chestnut feathers and bright golden eyes",
+    "sunny_bunny": "sweet fluffy cream-white bunny with tall soft ears and rosy cheeks",
+    "star_buddy": "magical cute glowing golden star companion with big twinkling eyes and tiny adventure boots",
+}
+
+
+def extract_json_payload(raw_text: str) -> dict[str, Any]:
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except Exception:
+        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
 CURATED_LONG_STORIES = [
     {
         "id": "long_barnaby_moonlight_lantern",
@@ -117,12 +147,12 @@ def build_fallback_long_story(spec: dict[str, Any]) -> dict[str, Any]:
     hero = spec["hero"]
     friend = spec["friend"]
     mentor = spec["mentor"]
-    h_name = orch.CHARACTER_NAMES.get(hero, "Barnaby Bear")
-    f_name = orch.CHARACTER_NAMES.get(friend, "Star Buddy")
-    m_name = orch.CHARACTER_NAMES.get(mentor, "Wise Owl")
-    h_vis = orch.CHARACTER_VISUALS.get(hero, "adorable 3D Pixar-style animal hero")
-    f_vis = orch.CHARACTER_VISUALS.get(friend, "cute 3D Pixar-style animal companion")
-    m_vis = orch.CHARACTER_VISUALS.get(mentor, "warm wise 3D Pixar-style owl")
+    h_name = CHARACTER_NAMES.get(hero, "Barnaby Bear")
+    f_name = CHARACTER_NAMES.get(friend, "Star Buddy")
+    m_name = CHARACTER_NAMES.get(mentor, "Wise Owl")
+    h_vis = CHARACTER_VISUALS.get(hero, "adorable 3D Pixar-style animal hero")
+    f_vis = CHARACTER_VISUALS.get(friend, "cute 3D Pixar-style animal companion")
+    m_vis = CHARACTER_VISUALS.get(mentor, "warm wise 3D Pixar-style owl")
 
     beats = [
         (hero, "curious", f"Wait—why did every lantern in {series} flicker out right before bedtime?", f"Wide cinematic shot of {h_vis} standing in a cozy glowing woodland clearing as warm lanterns flicker out one by one under twilight stars", "THE MYSTERY BEGINS"),
@@ -225,7 +255,7 @@ RULES:
                 contents=prompt,
                 config=types.GenerateContentConfig(temperature=0.75, response_mime_type="application/json"),
             )
-            raw = orch.extract_json_payload(resp.text or "")
+            raw = extract_json_payload(resp.text or "")
             scenes = raw.get("scenes") or []
             if len(scenes) >= 10:
                 raw["sr_no"] = spec["id"]
@@ -329,7 +359,7 @@ def main() -> int:
     made_for_kids = orch.is_truthy(os.environ.get("MADE_FOR_KIDS", "false"))
 
     youtube = orch.build_youtube_client()
-    orch.verify_expected_channel(youtube)
+    orch.verify_youtube_channel(youtube, os.environ.get("EXPECTED_CHANNEL_NAME", "WonderTale Kids"))
     from googleapiclient.http import MediaFileUpload
 
     body = {
