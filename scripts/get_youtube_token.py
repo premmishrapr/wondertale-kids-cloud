@@ -23,7 +23,7 @@ def main():
         access_type="offline",
         prompt="consent",
     )
-    print("\n=== WONDERTALE KIDS SECRETS ===")
+    print("\n=== ZERO MARGIN SECRETS ===")
     print("GEMINI_API_KEY=" + os.environ.get("GEMINI_API_KEY", ""))
     print("GOOGLE_CLIENT_ID=" + os.environ["GOOGLE_CLIENT_ID"])
     print("GOOGLE_CLIENT_SECRET=" + os.environ["GOOGLE_CLIENT_SECRET"])

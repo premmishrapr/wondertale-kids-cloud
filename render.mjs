@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * WonderTale Kids — Multi-worker Puppeteer + FFmpeg 9:16 Renderer (render.mjs).
+ * Zero Margin — Multi-worker Puppeteer + FFmpeg Renderer (render.mjs).
  *
  * Auto-detects Chrome/Chromium/Edge across Linux, Windows, and macOS, drives
  * compositor.html across parallel Puppeteer worker pages, saves output/thumbnail.jpg,
@@ -277,7 +277,7 @@ async function main() {
   const imagesPayload = loadStorybookImagesPayload(sceneCount, cli.manifest);
   if (!imagesPayload.shot_scenes.some(Boolean)) {
     throw new Error(
-      `No 3D storybook shot images found in ${cli.manifest} or ${SHOTS_DIR}. Run scripts/generate_storybook_shots.py first.`
+      `No survival documentary shot images found in ${cli.manifest} or ${SHOTS_DIR}. Run scripts/generate_storybook_shots.py first.`
     );
   }
 
@@ -286,10 +286,9 @@ async function main() {
   const config = {
     fps,
     totalDuration,
-    title: scriptData.title || linesData.title || "WonderTale Kids",
-    moral: scriptData.moral || linesData.moral || "",
+    title: scriptData.title || linesData.title || "Zero Margin",
     thumbnail_hook: scriptData.thumbnail_hook || "",
-    theme_palette: scriptData.theme_palette || linesData.theme_palette || "sunny_meadow",
+    theme_palette: scriptData.theme_palette || linesData.theme_palette || "cave_diving",
     lines: linesData,
     script: scriptData,
     images: imagesPayload,
@@ -414,10 +413,10 @@ async function main() {
     ffmpegProc.stdin.end();
     await ffmpegExitPromise;
 
-    const videoStats = fs.statSync(VIDEO_OUT);
+    const videoStats = fs.statSync(cli.outVideo);
     const totalSec = ((Date.now() - tStart) / 1000).toFixed(1);
     log(
-      `Render complete in ${totalSec}s -> ${VIDEO_OUT} (${(videoStats.size / (1024 * 1024)).toFixed(2)} MB)`
+      `Render complete in ${totalSec}s -> ${cli.outVideo} (${(videoStats.size / (1024 * 1024)).toFixed(2)} MB)`
     );
   } finally {
     if (ffmpegProc && !ffmpegProc.killed && ffmpegProc.exitCode === null) {

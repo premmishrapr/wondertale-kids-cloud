@@ -1,9 +1,12 @@
-name: Daily WonderTale Kids Shorts
+name: Zero Margin — Daily Extreme Survival Shorts
 
 on:
   schedule:
-    # Runs twice daily at 13:00 UTC (8 AM EST / 9 AM EDT) and 22:00 UTC (5 PM EST / 6 PM EDT)
-    - cron: '0 13,22 * * *'
+    # Peak US audience hours (12:00 AM - 6:00 AM IST):
+    # Slot 1: 19:00 UTC (12:30 AM IST)
+    # Slot 2: 22:00 UTC (3:30 AM IST)
+    - cron: '0 19 * * *'
+    - cron: '0 22 * * *'
   workflow_dispatch:
     inputs:
       sr_no:
@@ -30,7 +33,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: wondertale-kids-shorts
+  group: zero-margin-shorts
   cancel-in-progress: false
 
 jobs:
@@ -75,29 +78,35 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
-      - name: Run WonderTale Kids Shorts pipeline
+      - name: Run Zero Margin Shorts pipeline
         env:
           RENDER_FPS: "30"
           WORKERS: "2"
           MADE_FOR_KIDS: "false"
-          TTS_VOICE: ${{ vars.TTS_VOICE || 'en-US-AriaNeural' }}
+          YOUTUBE_CATEGORY_ID: "27"
+          TTS_VOICE: ${{ vars.TTS_VOICE || 'en-US-AndrewNeural' }}
+          TTS_RATE: "+8%"
+          TTS_PITCH: "-4Hz"
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID || secrets.GOOGLE_SHEET_ID || secrets.SHORTS_SHEET_ID }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID || secrets.SHORTS_SHEET_ID }}
           SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID }}
-          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || 'Stories Queue' }}
+          SHORTS_SHEET_TAB: ${{ vars.SHORTS_SHEET_TAB || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: ${{ vars.GEMINI_MODELS || 'gemini-3.8-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.1-pro-preview' }}
+          GEMINI_MODELS: ${{ vars.GEMINI_MODELS || 'gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.0-flash,gemini-3-flash-preview,gemini-3.8-flash' }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
-          MAX_UNIQUE_AI_SHOTS: "8"
+          MAX_UNIQUE_AI_SHOTS: "10"
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN || secrets.GOOGLE_REFRESH_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
-          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'WonderTale Kids' }}
+          EXPECTED_CHANNEL_NAME: ${{ vars.EXPECTED_CHANNEL_NAME || 'Zero Margin' }}
           MAX_SHORTS_PER_DAY: "2"
           MANUAL_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
           UNLIMITED_UPLOADS: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
@@ -120,7 +129,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wondertale-short-${{ github.run_number }}
+          name: zero-margin-short-${{ github.run_number }}
           retention-days: 14
           if-no-files-found: warn
           path: |
@@ -138,6 +147,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet -- published.json 2>/dev/null || [ -n "$(git status --porcelain published.json)" ]; then
             git add published.json
-            git commit -m "chore: record published WonderTale Kids Short [skip ci]"
+            git commit -m "chore: record published Zero Margin Short [skip ci]"
             git push
           fi

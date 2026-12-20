@@ -3,25 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=1080, initial-scale=1.0" />
-  <title>WonderTale Kids — Full-Screen 9:16 3D Storybook Motion Engine</title>
+  <title>Zero Margin — 9:16 Extreme Survival Documentary Engine</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 1080px;
       height: 1920px;
       overflow: hidden;
-      background: #140e24;
-      font-family: "Fredoka", "Nunito", "Quicksand", "Arial Rounded MT Bold", "Trebuchet MS", "DejaVu Sans", "Liberation Sans", sans-serif;
+      background: #06080d;
+      font-family: "Impact", "Arial Black", "Liberation Sans", "DejaVu Sans", sans-serif;
     }
-    canvas {
-      display: block;
-      width: 1080px;
-      height: 1920px;
-    }
+    canvas { display: block; width: 1080px; height: 1920px; }
   </style>
 </head>
 <body>
@@ -33,86 +25,68 @@
 
       const WIDTH = 1080;
       const HEIGHT = 1920;
-      const FONT_ROUNDED = '"Fredoka", "Nunito", "Quicksand", "Arial Rounded MT Bold", "Trebuchet MS", "DejaVu Sans", "Liberation Sans", sans-serif';
-      const TRANSITION_DUR = 0.45;
+      const FONT_HEAD = '"Impact", "Arial Black", "Liberation Sans", "DejaVu Sans", sans-serif';
+      const FONT_UI = '"Liberation Sans", "DejaVu Sans", "Segoe UI", Arial, sans-serif';
 
       const canvas = document.getElementById("stage");
       const ctx = canvas.getContext("2d", { alpha: false });
 
-      const PALETTE_GLOWS = {
-        sunny_meadow: { bg: "#1D2A1A", sparkle: "#FFE875", rim: "rgba(255, 224, 120, 0.16)" },
-        starry_night: { bg: "#0D1330", sparkle: "#FFF199", rim: "rgba(255, 218, 128, 0.16)" },
-        cozy_cottage: { bg: "#241612", sparkle: "#FFD27D", rim: "rgba(255, 190, 120, 0.18)" },
-        magic_woods: { bg: "#102424", sparkle: "#FFE885", rim: "rgba(180, 255, 220, 0.14)" },
+      const PALETTES = {
+        cave_diving: { bg: "#050b0e", accent: "#FACC15", danger: "#EF4444", mist: "rgba(38, 92, 108, 0.14)" },
+        everest_ridge: { bg: "#070c14", accent: "#FACC15", danger: "#EF4444", mist: "rgba(120, 155, 195, 0.14)" },
+        deep_sea: { bg: "#03070e", accent: "#38BDF8", danger: "#EF4444", mist: "rgba(22, 72, 108, 0.16)" },
+        arctic_ice: { bg: "#060b12", accent: "#FACC15", danger: "#EF4444", mist: "rgba(145, 190, 220, 0.13)" },
+        desert_canyon: { bg: "#120905", accent: "#FACC15", danger: "#F97316", mist: "rgba(180, 105, 45, 0.12)" },
+        underground_mine: { bg: "#090706", accent: "#FACC15", danger: "#EF4444", mist: "rgba(140, 100, 50, 0.13)" },
       };
 
-      const SPARKLES = Array.from({ length: 34 }, (_, i) => ({
-        xSeed: ((i * 89 + 17) % 1000) / 1000,
-        ySeed: ((i * 151 + 43) % 1000) / 1000,
-        r: 2.4 + (i % 4) * 1.4,
-        speedY: 18 + (i % 5) * 9,
-        swayX: 16 + (i % 4) * 9,
-        swayFreq: 0.7 + (i % 5) * 0.22,
-        twinkleFreq: 1.8 + (i % 4) * 0.65,
-        phase: i * 0.85,
-        isStar: i % 4 === 0,
+      // Subtle atmospheric silt / snow / dust motes
+      const MOTES = Array.from({ length: 30 }, (_, i) => ({
+        xSeed: ((i * 97 + 19) % 1000) / 1000,
+        ySeed: ((i * 173 + 53) % 1000) / 1000,
+        r: 1.5 + (i % 3) * 1.1,
+        speedX: (i % 2 === 0 ? 1 : -1) * (10 + (i % 4) * 6),
+        speedY: 16 + (i % 5) * 10,
+        phase: i * 0.77,
       }));
 
       const state = {
         initialized: false,
         fps: 30,
-        totalDuration: 36,
-        title: "WonderTale Kids",
-        moral: "",
+        totalDuration: 25,
+        title: "Zero Margin",
         thumbnailHook: "",
-        themePalette: "sunny_meadow",
+        themePalette: "cave_diving",
         lines: [],
         scenes: [],
+        beats: [],
         shotImages: [],
         coverImg: null,
       };
 
-      function clamp(val, min, max) {
-        return Math.max(min, Math.min(max, val));
-      }
-
-      function lerp(a, b, t) {
-        return a + (b - a) * t;
-      }
-
-      function easeInOutCubic(t) {
-        const u = clamp(t, 0, 1);
-        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
-      }
-
-      function easeOutBack(t) {
-        const c1 = 1.70158;
-        const c3 = c1 + 1;
-        const x = clamp(t, 0, 1) - 1;
-        return 1 + c3 * x * x * x + c1 * x * x;
-      }
+      function clamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
+      function lerp(a, b, t) { return a + (b - a) * t; }
+      function easeOutCubic(t) { const x = clamp(t, 0, 1); return 1 - Math.pow(1 - x, 3); }
+      function easeInOutSine(t) { const x = clamp(t, 0, 1); return -(Math.cos(Math.PI * x) - 1) / 2; }
 
       function loadImage(src) {
         return new Promise((resolve, reject) => {
-          if (!src) {
-            resolve(null);
-            return;
-          }
+          if (!src) return resolve(null);
           const img = new Image();
           img.onload = () => resolve(img);
-          img.onerror = () => reject(new Error("Failed to decode storybook image asset"));
+          img.onerror = () => reject(new Error("Failed to decode image asset"));
           img.src = src;
         });
       }
 
-      function drawImageCoverSafe(img, x, y, w, h, zoom, panX, panY, focusY = 0.36) {
+      function drawImageCoverSafe(img, x, y, w, h, zoom, panX, panY, focusY = 0.42) {
         if (!img || !img.naturalWidth || !img.naturalHeight) return;
         const iw = img.naturalWidth;
         const ih = img.naturalHeight;
-        // Trim bottom 5.5% edge so provider corner marks sit safely outside frame
-        const srcH = Math.round(ih * 0.945);
+        // Slightly trim bottom edge in case legacy provider stamps a corner mark
+        const srcH = Math.round(ih * 0.96);
         const baseScale = Math.max(w / iw, h / srcH);
-        const scale = baseScale * Math.max(1.02, zoom || 1.04);
+        const scale = baseScale * Math.max(1.03, zoom || 1.05);
         const drawW = iw * scale;
         const drawH = srcH * scale;
         const rawX = x + (w - drawW) * 0.5 + (panX || 0);
@@ -120,19 +94,6 @@
         const drawX = clamp(rawX, x + w - drawW, x);
         const drawY = clamp(rawY, y + h - drawH, y);
         ctx.drawImage(img, 0, 0, iw, srcH, drawX, drawY, drawW, drawH);
-      }
-
-      function drawFourPointStar(cx, cy, outerR, innerR) {
-        ctx.beginPath();
-        for (let i = 0; i < 8; i++) {
-          const ang = (i * Math.PI) / 4;
-          const r = i % 2 === 0 ? outerR : innerR;
-          const px = cx + Math.cos(ang) * r;
-          const py = cy + Math.sin(ang) * r;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
       }
 
       function wrapLines(text, maxWidth, font) {
@@ -163,347 +124,285 @@
         return state.shotImages.find(Boolean) || state.coverImg || null;
       }
 
-      function computeStorybookCamera(scene, shotIdx, localTime, shotDur, timeSec) {
-        const prog = easeInOutCubic(clamp(localTime / Math.max(0.4, shotDur), 0, 1));
-        const action = (scene && scene.action_preset) || "bounce_talk";
-
-        // Smooth subtle organic floating motion
-        const floatX = Math.sin(timeSec * 1.15 + shotIdx * 1.7) * 8;
-        const floatY = Math.cos(timeSec * 1.45 + shotIdx * 0.9) * 10;
-
-        let zoom = 1.05 + prog * 0.09;
-        let panX = (shotIdx % 2 === 0 ? lerp(-16, 16, prog) : lerp(16, -16, prog)) + floatX;
-        let panY = lerp(10, -14, prog) + floatY;
-
-        if (action === "peek_wonder") {
-          zoom = 1.04 + prog * 0.12;
-          panX = lerp(-20, 14, prog) + floatX;
-          panY = lerp(6, -10, prog) + floatY;
-        } else if (action === "hop_in") {
-          zoom = 1.06 + prog * 0.09;
-          panY = lerp(18, -16, prog) + floatY - Math.abs(Math.sin(timeSec * 3.0)) * 5;
-        } else if (action === "celebrate") {
-          zoom = 1.05 + prog * 0.11;
-          panY = lerp(12, -18, prog) + floatY - Math.abs(Math.sin(timeSec * 3.6)) * 6;
-        } else if (shotIdx % 3 === 2) {
-          // Occasional gentle pull-back for visual variety
-          zoom = 1.14 - prog * 0.08;
-          panY = lerp(-12, 12, prog) + floatY;
+      // Build fast 2.5s - 3.5s visual cuts across every narration line
+      function buildVisualBeats() {
+        const lines = state.lines || [];
+        const total = Math.max(1, Number(state.totalDuration) || 25);
+        if (!lines.length) {
+          state.beats = [{ beatIdx: 0, shotIdx: 0, subBeat: 0, start: 0, end: total, scene: null }];
+          return;
         }
+        const beats = [];
+        let counter = 0;
+        for (let i = 0; i < lines.length; i++) {
+          const scene = lines[i];
+          const bStart = i === 0 ? 0 : Number(scene.start || 0);
+          const bEnd = i + 1 < lines.length ? Number(lines[i + 1].start || total) : total;
+          const dur = Math.max(0.6, bEnd - bStart);
+          const splits = dur > 3.5 ? Math.min(3, Math.ceil(dur / 2.8)) : 1;
+          for (let sb = 0; sb < splits; sb++) {
+            beats.push({
+              beatIdx: counter++,
+              shotIdx: i,
+              subBeat: sb,
+              start: bStart + (dur * sb) / splits,
+              end: bStart + (dur * (sb + 1)) / splits,
+              scene,
+            });
+          }
+        }
+        state.beats = beats;
+      }
 
+      function findActiveBeat(t) {
+        const beats = state.beats;
+        for (let i = 0; i < beats.length; i++) {
+          if (t < beats[i].end) return beats[i];
+        }
+        return beats[beats.length - 1];
+      }
+
+      function computeCamera(beat, localTime, beatDur, timeSec) {
+        const prog = easeInOutSine(clamp(localTime / Math.max(0.4, beatDur), 0, 1));
+        const isFirst = beat.beatIdx === 0;
+        const isSub = beat.subBeat > 0;
+        const dir = beat.beatIdx % 2 === 0 ? 1 : -1;
+
+        // Instant Frame-1 punch-in zoom & micro shake (zero slow fade-in)
+        const punch = isFirst && timeSec < 0.35
+          ? (1 - easeOutCubic(timeSec / 0.35)) * 0.14
+          : (localTime < 0.16 ? (1 - easeOutCubic(localTime / 0.16)) * 0.06 : 0);
+
+        const shakeAmp = isFirst && timeSec < 0.42
+          ? (1 - timeSec / 0.42) * 14
+          : (beat.scene?.action_preset === "shake_impact" && localTime < 0.35 ? (1 - localTime / 0.35) * 10 : 0);
+
+        const shakeX = shakeAmp > 0 ? Math.sin(timeSec * 190) * shakeAmp : 0;
+        const shakeY = shakeAmp > 0 ? Math.cos(timeSec * 230) * shakeAmp * 0.7 : 0;
+
+        let zoom = (isSub ? 1.09 : 1.04) + prog * 0.11 + punch;
+        if (beat.scene?.action_preset === "pull_back") {
+          zoom = 1.16 - prog * 0.09 + punch;
+        }
+        const panX = dir * lerp(-28, 28, prog) + shakeX;
+        const panY = lerp(12, -18, prog) + shakeY;
         return { zoom, panX, panY };
       }
 
-      function findActiveShot(timeSec) {
-        const lines = state.lines;
-        if (!lines || lines.length === 0) {
-          return { idx: 0, scene: state.scenes[0] || null, prevIdx: -1, prevScene: null };
-        }
-
-        for (let i = 0; i < lines.length; i++) {
-          const nextStart = i + 1 < lines.length ? Number(lines[i + 1].start || 0) : Infinity;
-          if (timeSec < nextStart) {
-            return {
-              idx: i,
-              scene: lines[i],
-              prevIdx: i > 0 ? i - 1 : -1,
-              prevScene: i > 0 ? lines[i - 1] : null,
-            };
-          }
-        }
-        const last = lines.length - 1;
-        return {
-          idx: last,
-          scene: lines[last],
-          prevIdx: last > 0 ? last - 1 : -1,
-          prevScene: last > 0 ? lines[last - 1] : null,
-        };
-      }
-
-      function drawFullScreenStorybookShot(timeSec) {
-        const { idx, scene, prevIdx, prevScene } = findActiveShot(timeSec);
-        const pal = PALETTE_GLOWS[scene?.bg_setting || state.themePalette] || PALETTE_GLOWS.sunny_meadow;
-
-        ctx.fillStyle = pal.bg;
-        ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-        const shotStart = scene ? Number(scene.start || 0) : 0;
-        const shotEnd = idx + 1 < state.lines.length
-          ? Number(state.lines[idx + 1].start || state.totalDuration)
-          : state.totalDuration;
-        const shotDur = Math.max(0.5, shotEnd - shotStart);
-        const localTime = Math.max(0, timeSec - shotStart);
-
-        const currImg = getShotImage(idx);
-        const prevImg = prevIdx >= 0 ? getShotImage(prevIdx) : null;
-        const cam = computeStorybookCamera(scene, idx, localTime, shotDur, timeSec);
-
-        if (prevImg && prevImg !== currImg && localTime < TRANSITION_DUR) {
-          const prevStart = Number(prevScene?.start || 0);
-          const prevDur = Math.max(0.5, shotStart - prevStart);
-          const prevCam = computeStorybookCamera(prevScene, prevIdx, prevDur, prevDur, timeSec);
-          drawImageCoverSafe(prevImg, 0, 0, WIDTH, HEIGHT, prevCam.zoom, prevCam.panX, prevCam.panY, 0.35);
-
-          const blend = easeInOutCubic(localTime / TRANSITION_DUR);
-          ctx.save();
-          ctx.globalAlpha = blend;
-          drawImageCoverSafe(currImg, 0, 0, WIDTH, HEIGHT, cam.zoom, cam.panX, cam.panY, 0.35);
-          ctx.restore();
-
-          // Warm golden storybook glow transition bloom
-          const glowAlpha = Math.sin(Math.PI * clamp(localTime / TRANSITION_DUR, 0, 1)) * 0.22;
-          if (glowAlpha > 0.005) {
-            const bloom = ctx.createRadialGradient(
-              WIDTH * 0.5,
-              HEIGHT * 0.42,
-              40,
-              WIDTH * 0.5,
-              HEIGHT * 0.45,
-              WIDTH * 0.85
-            );
-            bloom.addColorStop(0, `rgba(255, 240, 170, ${glowAlpha})`);
-            bloom.addColorStop(0.55, `rgba(255, 210, 110, ${glowAlpha * 0.5})`);
-            bloom.addColorStop(1, "rgba(255, 210, 110, 0)");
-            ctx.fillStyle = bloom;
-            ctx.fillRect(0, 0, WIDTH, HEIGHT);
-          }
-        } else if (currImg) {
-          drawImageCoverSafe(currImg, 0, 0, WIDTH, HEIGHT, cam.zoom, cam.panX, cam.panY, 0.35);
-        }
-
-        return { idx, scene };
-      }
-
-      function drawMagicalAtmosphere(timeSec, bgSetting) {
-        const pal = PALETTE_GLOWS[bgSetting || state.themePalette] || PALETTE_GLOWS.sunny_meadow;
+      function drawSurvivalAtmosphere(timeSec, bgKey) {
+        const pal = PALETTES[bgKey || state.themePalette] || PALETTES.cave_diving;
         ctx.save();
 
-        // Soft warm corner vignette
-        const vig = ctx.createRadialGradient(
-          WIDTH * 0.5,
-          HEIGHT * 0.44,
-          WIDTH * 0.34,
-          WIDTH * 0.5,
-          HEIGHT * 0.48,
-          HEIGHT * 0.74
-        );
-        vig.addColorStop(0, "rgba(0, 0, 0, 0)");
-        vig.addColorStop(1, "rgba(18, 12, 28, 0.36)");
+        // Claustrophobic edge vignette
+        const vig = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.44, WIDTH * 0.28, WIDTH * 0.5, HEIGHT * 0.46, HEIGHT * 0.72);
+        vig.addColorStop(0, "rgba(0,0,0,0)");
+        vig.addColorStop(1, "rgba(2,4,8,0.62)");
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-        // Gentle subtle bottom readability fade (keeps full-bleed bright without any box)
-        const subGrad = ctx.createLinearGradient(0, 1140, 0, HEIGHT);
-        subGrad.addColorStop(0, "rgba(14, 10, 26, 0)");
-        subGrad.addColorStop(0.45, "rgba(14, 10, 26, 0.24)");
-        subGrad.addColorStop(1, "rgba(14, 10, 26, 0.52)");
-        ctx.fillStyle = subGrad;
-        ctx.fillRect(0, 1140, WIDTH, HEIGHT - 1140);
+        // Readability wash for lower-middle safe zone captions
+        const wash = ctx.createLinearGradient(0, 1080, 0, HEIGHT);
+        wash.addColorStop(0, "rgba(4,6,10,0)");
+        wash.addColorStop(0.42, "rgba(4,6,10,0.44)");
+        wash.addColorStop(1, "rgba(4,6,10,0.78)");
+        ctx.fillStyle = wash;
+        ctx.fillRect(0, 1080, WIDTH, HEIGHT - 1080);
 
-        // Soft warm ambient storybook rim tint
-        const rim = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.28, 60, WIDTH * 0.5, HEIGHT * 0.32, 780);
-        rim.addColorStop(0, pal.rim);
-        rim.addColorStop(1, "rgba(255, 220, 140, 0)");
-        ctx.fillStyle = rim;
+        // Subtle mist tint
+        const tint = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.30, 80, WIDTH * 0.5, HEIGHT * 0.35, 760);
+        tint.addColorStop(0, pal.mist);
+        tint.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = tint;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-        // Drifting golden sparkles & fireflies
-        for (let i = 0; i < SPARKLES.length; i++) {
-          const p = SPARKLES[i];
-          const x = ((p.xSeed * WIDTH + Math.sin(timeSec * p.swayFreq + p.phase) * p.swayX) + WIDTH) % WIDTH;
-          const rawY = p.ySeed * HEIGHT - timeSec * p.speedY;
-          const y = ((rawY % (HEIGHT + 60)) + (HEIGHT + 60)) % (HEIGHT + 60) - 30;
-          const twinkle = 0.25 + 0.75 * Math.abs(Math.sin(timeSec * p.twinkleFreq + p.phase));
-
-          // Soft halo
-          const haloR = p.r * 3.4;
-          const halo = ctx.createRadialGradient(x, y, 0, x, y, haloR);
-          halo.addColorStop(0, `rgba(255, 236, 140, ${twinkle * 0.45})`);
-          halo.addColorStop(1, "rgba(255, 220, 100, 0)");
-          ctx.fillStyle = halo;
+        // Drifting silt / frost / dust motes
+        for (let i = 0; i < MOTES.length; i++) {
+          const m = MOTES[i];
+          const x = ((m.xSeed * WIDTH + timeSec * m.speedX) % (WIDTH + 40) + (WIDTH + 40)) % (WIDTH + 40) - 20;
+          const y = ((m.ySeed * HEIGHT + timeSec * m.speedY) % (HEIGHT + 40) + (HEIGHT + 40)) % (HEIGHT + 40) - 20;
+          const alpha = 0.14 + 0.24 * Math.abs(Math.sin(timeSec * 1.6 + m.phase));
+          ctx.fillStyle = `rgba(215, 232, 242, ${alpha.toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(x, y, haloR, 0, Math.PI * 2);
+          ctx.arc(x, y, m.r, 0, Math.PI * 2);
           ctx.fill();
-
-          ctx.fillStyle = i % 3 === 0 ? "#FFF8CC" : pal.sparkle;
-          ctx.globalAlpha = 0.45 + twinkle * 0.45;
-          if (p.isStar) {
-            drawFourPointStar(x, y, p.r * 1.9, p.r * 0.55);
-            ctx.fill();
-          } else {
-            ctx.beginPath();
-            ctx.arc(x, y, p.r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.globalAlpha = 1.0;
         }
-
         ctx.restore();
       }
 
-      function drawOutlinedWord(wordText, cx, cy, font, fillStyle, strokeStyle, lineWidth, scale = 1.0, glowColor = null) {
+      function drawStrokeText(text, cx, cy, font, fillStyle, strokeStyle, lineWidth, scale = 1.0) {
         ctx.save();
         ctx.translate(cx, cy);
-        if (scale !== 1.0) {
-          ctx.scale(scale, scale);
-        }
+        if (scale !== 1.0) ctx.scale(scale, scale);
         ctx.font = font;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
-        ctx.lineCap = "round";
         ctx.miterLimit = 2;
-
-        ctx.shadowColor = glowColor || "rgba(10, 6, 22, 0.85)";
-        ctx.shadowBlur = glowColor ? 22 : 14;
-        ctx.shadowOffsetY = glowColor ? 3 : 5;
-
+        ctx.shadowColor = "rgba(0,0,0,0.92)";
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 5;
         ctx.strokeStyle = strokeStyle;
         ctx.lineWidth = lineWidth;
-        ctx.strokeText(wordText, 0, 0);
-
+        ctx.strokeText(text, 0, 0);
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = fillStyle;
-        ctx.fillText(wordText, 0, 0);
+        ctx.fillText(text, 0, 0);
         ctx.restore();
       }
 
-      function drawKidsWordCaptions(scene, timeSec) {
+      function drawSubtleBrandAndProgress(timeSec, scene) {
+        const pal = PALETTES[scene?.bg_setting || state.themePalette] || PALETTES.cave_diving;
+        const prog = clamp(timeSec / Math.max(1, state.totalDuration), 0, 1);
+
+        // Razor-thin top progress bar
+        ctx.fillStyle = "rgba(255,255,255,0.16)";
+        ctx.fillRect(0, 0, WIDTH, 6);
+        ctx.fillStyle = pal.danger;
+        ctx.fillRect(0, 0, WIDTH * prog, 6);
+
+        // Subtle Zero Margin micro-badge (non-intrusive documentary watermark)
+        ctx.save();
+        ctx.globalAlpha = 0.62;
+        ctx.fillStyle = "rgba(6, 9, 15, 0.72)";
+        ctx.fillRect(54, 72, 232, 42);
+        ctx.fillStyle = pal.danger;
+        ctx.fillRect(54, 72, 6, 42);
+        ctx.font = `700 22px ${FONT_UI}`;
+        ctx.fillStyle = "#F8FAFC";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("ZERO MARGIN", 74, 94);
+        ctx.restore();
+      }
+
+      function drawFrameOneHookFlash(timeSec) {
+        if (timeSec >= 2.0) return;
+        const hookText = deriveHookFlash({ thumbnail_hook: state.thumbnailHook }, state.title);
+        if (!hookText) return;
+        const alpha = timeSec < 1.65 ? 1.0 : clamp((2.0 - timeSec) / 0.35, 0, 1);
+        const popScale = timeSec < 0.14 ? 1.16 - 0.16 * easeOutCubic(timeSec / 0.14) : 1.0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const lines = wrapLines(hookText, 820, `900 84px ${FONT_HEAD}`).slice(0, 2);
+        const stepY = 92;
+        const startY = 305 - ((lines.length - 1) * stepY) / 2;
+        for (let i = 0; i < lines.length; i++) {
+          drawStrokeText(
+            lines[i],
+            495,
+            startY + i * stepY,
+            `900 84px ${FONT_HEAD}`,
+            i === 0 ? "#FACC15" : "#EF4444",
+            "#000000",
+            16,
+            popScale
+          );
+        }
+        ctx.restore();
+      }
+
+      function drawDocumentaryCaptions(scene, timeSec) {
         if (!scene) return;
         const words = Array.isArray(scene.words) && scene.words.length > 0
           ? scene.words
           : String(scene.narration || "").split(/\s+/).filter(Boolean).map((w, idx, arr) => {
               const s0 = Number(scene.start || 0);
-              const s1 = Number(scene.end || s0 + 3.5);
-              const step = Math.max(0.25, (s1 - s0) / arr.length);
+              const s1 = Number(scene.end || s0 + 2.8);
+              const step = Math.max(0.2, (s1 - s0) / arr.length);
               return { word: w, start: s0 + idx * step, end: s0 + (idx + 1) * step };
             });
+        if (!words.length) return;
 
-        if (words.length === 0) return;
-
-        let activeWordIdx = words.findIndex((w) => timeSec >= w.start && timeSec <= w.end);
-        if (activeWordIdx === -1) {
-          if (timeSec < words[0].start) {
-            activeWordIdx = 0;
-          } else {
+        let activeIdx = words.findIndex((w) => timeSec >= w.start && timeSec <= w.end);
+        if (activeIdx === -1) {
+          if (timeSec < words[0].start) activeIdx = 0;
+          else {
             for (let i = words.length - 1; i >= 0; i--) {
-              if (timeSec >= words[i].start) {
-                activeWordIdx = i;
-                break;
-              }
+              if (timeSec >= words[i].start) { activeIdx = i; break; }
             }
-            if (activeWordIdx === -1) activeWordIdx = words.length - 1;
+            if (activeIdx === -1) activeIdx = words.length - 1;
           }
         }
 
-        // 3 words per visual beat for punchy, legible kids Shorts subtitles
         const chunkSize = 3;
-        const chunkIdx = Math.floor(activeWordIdx / chunkSize);
+        const chunkIdx = Math.floor(activeIdx / chunkSize);
         const chunk = words.slice(chunkIdx * chunkSize, (chunkIdx + 1) * chunkSize);
-        const localActiveIdx = activeWordIdx - chunkIdx * chunkSize;
+        const localActive = activeIdx - chunkIdx * chunkSize;
 
-        const baseFontSize = 72;
-        const baseFont = `900 ${baseFontSize}px ${FONT_ROUNDED}`;
+        const fontSize = 78;
+        const font = `900 ${fontSize}px ${FONT_HEAD}`;
         ctx.save();
-        ctx.font = baseFont;
+        ctx.font = font;
 
-        // Safe zone center: slightly left of center if needed, keeping well clear of right Shorts UI icons (x > 940)
-        const safeCenterX = 510;
-        const maxRowW = 820;
-        const gapW = 28;
+        // Mobile-first safe zone: clear of right icons (x > 900) and bottom 25% UI (y > 1440)
+        const safeCenterX = 480;
+        const maxRowW = 790;
+        const gapW = 24;
 
         const rows = [];
         let curRow = [];
         let curW = 0;
-
         for (let i = 0; i < chunk.length; i++) {
-          const item = chunk[i];
-          const text = String(item.word || "").trim();
-          if (!text) continue;
-          const isAct = i === localActiveIdx;
-          const wWidth = ctx.measureText(text).width;
-          // Reserve room for subtle bounce scale on active word
-          const slotW = isAct ? wWidth * 1.18 : wWidth;
-          if (curRow.length > 0 && curW + gapW + slotW > maxRowW) {
+          const upper = String(chunk[i].word || "").trim().toUpperCase();
+          if (!upper) continue;
+          const isAct = i === localActive;
+          const tw = ctx.measureText(upper).width;
+          const slotW = isAct ? tw * 1.12 : tw;
+          if (curRow.length && curW + gapW + slotW > maxRowW) {
             rows.push(curRow);
-            curRow = [{ item, text, width: wWidth, slotW, isActive: isAct }];
+            curRow = [{ item: chunk[i], text: upper, slotW, isActive: isAct }];
             curW = slotW;
           } else {
-            curRow.push({ item, text, width: wWidth, slotW, isActive: isAct });
+            curRow.push({ item: chunk[i], text: upper, slotW, isActive: isAct });
             curW += (curRow.length > 1 ? gapW : 0) + slotW;
           }
         }
-        if (curRow.length > 0) rows.push(curRow);
+        if (curRow.length) rows.push(curRow);
 
-        const startY = rows.length === 1 ? 1425 : 1380;
-        const lineStep = 98;
+        const startY = rows.length === 1 ? 1270 : 1215;
+        const lineStep = 94;
 
         for (let r = 0; r < rows.length; r++) {
           const row = rows[r];
-          const totalRowW = row.reduce((acc, w) => acc + w.slotW, 0) + Math.max(0, row.length - 1) * gapW;
-          let cursorX = safeCenterX - totalRowW / 2;
+          const totalW = row.reduce((acc, w) => acc + w.slotW, 0) + Math.max(0, row.length - 1) * gapW;
+          let cursorX = Math.max(52, safeCenterX - totalW / 2);
           const cy = startY + r * lineStep;
 
           for (const w of row) {
-            const wordCenterX = cursorX + w.slotW / 2;
-            if (w.isActive) {
-              const tIn = clamp((timeSec - Number(w.item.start || 0)) / 0.16, 0, 1);
-              const bounce = 1.0 + 0.15 * easeOutBack(tIn);
-              const activeGrad = ctx.createLinearGradient(0, -40, 0, 40);
-              activeGrad.addColorStop(0, "#FFF15A");
-              activeGrad.addColorStop(0.55, "#FFC414");
-              activeGrad.addColorStop(1, "#FF8A00");
-
-              drawOutlinedWord(
-                w.text,
-                wordCenterX,
-                cy - 3,
-                baseFont,
-                activeGrad,
-                "#180C2B",
-                17,
-                bounce,
-                "rgba(255, 196, 20, 0.55)"
-              );
-            } else {
-              drawOutlinedWord(
-                w.text,
-                wordCenterX,
-                cy,
-                baseFont,
-                "#FFFFFF",
-                "#160D28",
-                15,
-                1.0,
-                "rgba(10, 6, 22, 0.8)"
-              );
-            }
+            const cx = cursorX + w.slotW / 2;
+            const scale = w.isActive ? 1.10 : 1.0;
+            drawStrokeText(
+              w.text,
+              cx,
+              cy,
+              font,
+              w.isActive ? "#FACC15" : "#FFFFFF",
+              "#000000",
+              16,
+              scale
+            );
             cursorX += w.slotW + gapW;
           }
         }
         ctx.restore();
       }
 
-      function deriveCoverHook(scriptData, rawTitle) {
+      function deriveHookFlash(scriptData, rawTitle) {
         const rawHook = String(scriptData?.thumbnail_hook || state.thumbnailHook || "").trim();
         if (rawHook) {
-          const words = rawHook.replace(/[^\w\s'!?-]/g, "").split(/\s+/).filter(Boolean).slice(0, 5);
+          const words = rawHook.replace(/[^\w\s'!?-]/g, "").split(/\s+/).filter(Boolean).slice(0, 3);
           if (words.length >= 2) return words.join(" ").toUpperCase();
         }
-        const cleaned = String(rawTitle || "MAGICAL STORY TIME")
+        const cleaned = String(rawTitle || "ZERO MARGIN")
           .replace(/\|.*$/, "")
           .replace(/#shorts/gi, "")
           .replace(/[^\w\s'!?-]/g, " ")
           .trim();
-        const words = cleaned.split(/\s+/).filter(Boolean);
-        if (words.length <= 5) {
-          return words.join(" ").toUpperCase();
-        }
-        const stopWords = new Set(["and", "the", "of", "in", "a", "an", "to", "for", "with"]);
-        const contentWords = words.filter((w) => !stopWords.has(w.toLowerCase()));
-        const chosen = contentWords.length >= 3 ? contentWords.slice(0, 4) : words.slice(0, 5);
-        return chosen.join(" ").toUpperCase();
+        const stop = new Set(["the", "and", "of", "in", "a", "an", "to", "for", "with"]);
+        const words = cleaned.split(/\s+/).filter((w) => w && !stop.has(w.toLowerCase()));
+        return (words.length >= 2 ? words.slice(0, 3) : ["ZERO", "MARGIN"]).join(" ").toUpperCase();
       }
 
       window.initCompositor = async function initCompositor(config) {
@@ -511,36 +410,26 @@
         const scriptPayload = (config && config.script) || {};
         const rawLines = Array.isArray(linesPayload.lines)
           ? linesPayload.lines
-          : Array.isArray(linesPayload)
-          ? linesPayload
-          : Array.isArray(scriptPayload.scenes)
-          ? scriptPayload.scenes
-          : [];
+          : Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : [];
 
         state.fps = Number(config?.fps || linesPayload.fps || 30);
-        state.totalDuration = Number(config?.totalDuration || linesPayload.total_duration || 36);
-        state.title = String(config?.title || scriptPayload.title || linesPayload.title || "WonderTale Kids");
-        state.moral = String(config?.moral || scriptPayload.moral || linesPayload.moral || "");
+        state.totalDuration = Number(config?.totalDuration || linesPayload.total_duration || 25);
+        state.title = String(config?.title || scriptPayload.title || linesPayload.title || "Zero Margin");
         state.thumbnailHook = String(config?.thumbnail_hook || scriptPayload.thumbnail_hook || "");
-        state.themePalette = String(
-          config?.theme_palette || scriptPayload.theme_palette || linesPayload.theme_palette || "sunny_meadow"
-        );
+        state.themePalette = String(config?.theme_palette || scriptPayload.theme_palette || "cave_diving");
         state.lines = rawLines;
         state.scenes = Array.isArray(scriptPayload.scenes) ? scriptPayload.scenes : rawLines;
 
         const imagesCfg = (config && config.images) || {};
         state.coverImg = imagesCfg.cover ? await loadImage(imagesCfg.cover) : null;
-        state.shotImages = [];
         const shotList = Array.isArray(imagesCfg.shot_scenes)
           ? imagesCfg.shot_scenes
-          : Array.isArray(imagesCfg.shotScenes)
-          ? imagesCfg.shotScenes.map((s) => s.dataUrl)
+          : Array.isArray(imagesCfg.shotScenes) ? imagesCfg.shotScenes.map((s) => s.dataUrl) : [];
+        state.shotImages = shotList.length
+          ? await Promise.all(shotList.map((u) => (u ? loadImage(u) : Promise.resolve(null))))
           : [];
 
-        if (shotList.length > 0) {
-          state.shotImages = await Promise.all(shotList.map((u) => (u ? loadImage(u) : Promise.resolve(null))));
-        }
-
+        buildVisualBeats();
         state.initialized = true;
         return {
           ok: true,
@@ -555,90 +444,66 @@
       };
 
       window.renderFrameToJpeg = function renderFrameToJpeg(timeSec, quality = 0.88) {
-        if (!state.initialized) {
-          throw new Error("Compositor not initialized");
-        }
+        if (!state.initialized) throw new Error("Compositor not initialized");
         const t = clamp(Number(timeSec) || 0, 0, state.totalDuration + 0.5);
-        const { scene } = drawFullScreenStorybookShot(t);
-        drawMagicalAtmosphere(t, scene?.bg_setting || state.themePalette);
-        drawKidsWordCaptions(scene, t);
+        const beat = findActiveBeat(t);
+        const pal = PALETTES[beat.scene?.bg_setting || state.themePalette] || PALETTES.cave_diving;
+
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const localTime = Math.max(0, t - beat.start);
+        const beatDur = Math.max(0.4, beat.end - beat.start);
+        const cam = computeCamera(beat, localTime, beatDur, t);
+        const img = getShotImage(beat.shotIdx);
+
+        if (img) {
+          drawImageCoverSafe(img, 0, 0, WIDTH, HEIGHT, cam.zoom, cam.panX, cam.panY, 0.40);
+        }
+
+        // Crisp 2-frame hard-cut flash (skip on frame 0 so frame 1 is never obscured)
+        if (beat.beatIdx > 0 && localTime < 0.045) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.20 * (1 - localTime / 0.045)).toFixed(2)})`;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+
+        drawSurvivalAtmosphere(t, beat.scene?.bg_setting || state.themePalette);
+        drawSubtleBrandAndProgress(t, beat.scene);
+        drawFrameOneHookFlash(t);
+        drawDocumentaryCaptions(beat.scene, t);
 
         return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.88, 0.1, 1.0));
       };
 
       window.renderCoverToJpeg = function renderCoverToJpeg(quality = 0.92) {
-        if (!state.initialized) {
-          throw new Error("Compositor not initialized");
-        }
+        if (!state.initialized) throw new Error("Compositor not initialized");
         const heroImg = state.shotImages[0] || state.coverImg || getShotImage(0);
-        const pal = PALETTE_GLOWS[state.themePalette] || PALETTE_GLOWS.sunny_meadow;
+        const pal = PALETTES[state.themePalette] || PALETTES.cave_diving;
 
         ctx.fillStyle = pal.bg;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
         if (heroImg) {
-          drawImageCoverSafe(heroImg, 0, 0, WIDTH, HEIGHT, 1.04, 0, 0, 0.30);
+          drawImageCoverSafe(heroImg, 0, 0, WIDTH, HEIGHT, 1.06, 0, 0, 0.36);
         }
+        drawSurvivalAtmosphere(0.5, state.themePalette);
 
-        drawMagicalAtmosphere(1.5, state.themePalette);
-
-        // Extra warm contrast wash at bottom-middle for cover title hook legibility (seamless to bottom edge)
-        const hookWash = ctx.createLinearGradient(0, 1100, 0, HEIGHT);
-        hookWash.addColorStop(0, "rgba(14, 10, 26, 0)");
-        hookWash.addColorStop(0.42, "rgba(14, 10, 26, 0.48)");
-        hookWash.addColorStop(0.82, "rgba(14, 10, 26, 0.68)");
-        hookWash.addColorStop(1, "rgba(14, 10, 26, 0.72)");
-        ctx.fillStyle = hookWash;
-        ctx.fillRect(0, 1100, WIDTH, HEIGHT - 1100);
-
-        const hookText = deriveCoverHook(
-          { thumbnail_hook: state.thumbnailHook },
-          state.title
-        );
-
-        function anyLineWiderThan(lines, size, maxW) {
-          ctx.save();
-          ctx.font = `900 ${size}px ${FONT_ROUNDED}`;
-          const tooWide = lines.some((l) => ctx.measureText(l).width > maxW);
-          ctx.restore();
-          return tooWide;
-        }
-
-        let fontSize = 98;
-        let hookLines = wrapLines(hookText, 900, `900 ${fontSize}px ${FONT_ROUNDED}`);
-        while (fontSize > 68 && (hookLines.length > 3 || (fontSize > 74 && anyLineWiderThan(hookLines, fontSize, 900)))) {
-          fontSize -= 6;
-          hookLines = wrapLines(hookText, 900, `900 ${fontSize}px ${FONT_ROUNDED}`);
-        }
-        hookLines = hookLines.slice(0, 3);
-
-        const stepY = Math.round(fontSize * 1.14);
-        const centerY = 1430;
-        const startY = centerY - ((hookLines.length - 1) * stepY) / 2;
-
-        for (let i = 0; i < hookLines.length; i++) {
-          const isHighlight = i === hookLines.length - 1;
-          let fillStyle = "#FFFFFF";
-          if (isHighlight) {
-            const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
-            grad.addColorStop(0, "#FFF468");
-            grad.addColorStop(0.55, "#FFC414");
-            grad.addColorStop(1, "#FF8A00");
-            fillStyle = grad;
-          }
-          drawOutlinedWord(
-            hookLines[i],
-            WIDTH / 2,
+        const hookText = deriveHookFlash({ thumbnail_hook: state.thumbnailHook }, state.title);
+        const lines = wrapLines(hookText, 860, `900 104px ${FONT_HEAD}`).slice(0, 2);
+        const stepY = 114;
+        const startY = 1310 - ((lines.length - 1) * stepY) / 2;
+        for (let i = 0; i < lines.length; i++) {
+          drawStrokeText(
+            lines[i],
+            WIDTH * 0.5,
             startY + i * stepY,
-            `900 ${fontSize}px ${FONT_ROUNDED}`,
-            fillStyle,
-            "#160B2A",
+            `900 104px ${FONT_HEAD}`,
+            i === lines.length - 1 ? "#FACC15" : "#FFFFFF",
+            "#000000",
             20,
-            1.0,
-            isHighlight ? "rgba(255, 196, 20, 0.45)" : "rgba(10, 5, 22, 0.9)"
+            1.0
           );
         }
-
+        drawSubtleBrandAndProgress(0.1, state.scenes[0]);
         return canvas.toDataURL("image/jpeg", clamp(Number(quality) || 0.92, 0.1, 1.0));
       };
     })();

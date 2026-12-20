@@ -1,8 +1,8 @@
 {
-  "name": "wondertale-kids-shorts",
+  "name": "zero-margin-shorts",
   "version": "1.0.0",
   "private": true,
-  "description": "Automated YouTube Shorts rendering pipeline for WonderTale Kids",
+  "description": "Automated US Extreme Survival YouTube Shorts rendering pipeline for Zero Margin",
   "type": "module",
   "scripts": {
     "render": "node render.mjs"

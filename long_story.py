@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""WonderTale Kids — 16:9 Long-Format Kids Moral Story Pipeline (2x/Week US Peak)."""
+"""Zero Margin — 16:9 Extreme Survival Case Files Pipeline (2x/Week US Peak)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -29,80 +28,38 @@ LONG_VIDEO_PATH = OUTPUT_DIR / "long_story.mp4"
 LONG_THUMB_PATH = OUTPUT_DIR / "long_thumbnail.jpg"
 LONG_COMPOSITOR_PATH = ROOT_DIR / "long_compositor.html"
 
-CHARACTER_NAMES = {
-    "fox_cub": "Rusty Fox",
-    "little_bear": "Barnaby Bear",
-    "wise_owl": "Wise Owl",
-    "sunny_bunny": "Sunny Bunny",
-    "star_buddy": "Star Buddy",
-}
-
-CHARACTER_VISUALS = {
-    "fox_cub": "cute little orange fox cub with fluffy white-tipped tail and big expressive amber eyes",
-    "little_bear": "adorable fluffy brown bear cub with soft rounded ears and warm friendly smile",
-    "wise_owl": "charming round wise owl with fluffy cream-and-chestnut feathers and bright golden eyes",
-    "sunny_bunny": "sweet fluffy cream-white bunny with tall soft ears and rosy cheeks",
-    "star_buddy": "magical cute glowing golden star companion with big twinkling eyes and tiny adventure boots",
-}
-
-
-def extract_json_payload(raw_text: str) -> dict[str, Any]:
-    text = (raw_text or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    try:
-        return json.loads(text)
-    except Exception:
-        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
-        if m:
-            return json.loads(m.group(0))
-        raise
-
-CURATED_LONG_STORIES = [
+CURATED_LONG_CASES = [
     {
-        "id": "long_barnaby_moonlight_lantern",
-        "series": "Starlight Friends",
-        "title": "Barnaby Bear and the Lost Moonlight Lantern",
-        "moral": "True courage means helping a friend even when the woods feel dark",
-        "palette": "starry_night",
-        "hero": "little_bear",
-        "friend": "star_buddy",
-        "mentor": "wise_owl",
-        "hook": "THE LOST MOON LANTERN",
+        "id": "long_jacobs_well_chamber_4",
+        "series": "Cave Diving Files",
+        "title": "Why Divers Never Enter Jacob's Well Past 120 Feet",
+        "angle": "Beneath an innocent Texas spring lies a narrow limestone chimney where silt-outs erase visibility in under two seconds.",
+        "palette": "cave_diving",
+        "hook": "NO EXIT BELOW",
     },
     {
-        "id": "long_rusty_fox_rainbow_bridge",
-        "series": "Meadow Tales",
-        "title": "Rusty Fox and the Secret of the Rainbow Bridge",
-        "moral": "Listening carefully and sharing ideas solves the biggest puzzles",
-        "palette": "sunny_meadow",
-        "hero": "fox_cub",
-        "friend": "sunny_bunny",
-        "mentor": "wise_owl",
-        "hook": "SECRET RAINBOW BRIDGE",
+        "id": "long_endurance_pack_ice_1915",
+        "series": "Arctic Expeditions",
+        "title": "The 1915 Ship Trapped in Antarctic Ice for 10 Months",
+        "angle": "Twenty-eight men watched polar pack ice slowly crush their wooden ship hundreds of miles from the nearest outpost.",
+        "palette": "arctic_ice",
+        "hook": "CRUSHED BY ICE",
     },
     {
-        "id": "long_sunny_bunny_whispering_tree",
-        "series": "Cozy Hollow",
-        "title": "Sunny Bunny and the Whispering Wishing Tree",
-        "moral": "Patience and kindness grow the brightest magic of all",
-        "palette": "magic_woods",
-        "hero": "sunny_bunny",
-        "friend": "little_bear",
-        "mentor": "wise_owl",
-        "hook": "THE WISHING TREE SECRET",
+        "id": "long_north_sea_umbilical_loss",
+        "series": "Deep Sea Disasters",
+        "title": "How a Diver Survived 30 Minutes Without Air at 300 Feet",
+        "angle": "A dynamic positioning failure snapped his lifeline in freezing pitch-black North Sea pressure with five minutes of bailout gas.",
+        "palette": "deep_sea",
+        "hook": "ZERO AIR AT 300 FT",
     },
     {
-        "id": "long_star_buddy_cloud_castle",
-        "series": "Starlight Friends",
-        "title": "Star Buddy and the Forgotten Cloud Castle",
-        "moral": "Every small act of kindness lights up someone else's sky",
-        "palette": "cozy_cottage",
-        "hero": "star_buddy",
-        "friend": "fox_cub",
-        "mentor": "wise_owl",
-        "hook": "FORGOTTEN CLOUD CASTLE",
+        "id": "long_everest_death_zone_storm",
+        "series": "Mountain Survival",
+        "title": "How One Mistake Stranded Climbers Above 26,000 Feet",
+        "angle": "A sudden jet-stream whiteout locked the summit ridge in minus-40 winds while bottled oxygen dropped to critical levels.",
+        "palette": "everest_ridge",
+        "hook": "DEATH ZONE TRAP",
     },
 ]
 
@@ -124,172 +81,192 @@ def save_published_long(record: dict[str, Any]) -> None:
     PUBLISHED_LONG_PATH.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def pick_next_long_story(pub_record: dict[str, Any], forced_id: str = "") -> dict[str, Any]:
+def pick_next_long_case(pub_record: dict[str, Any], forced_id: str = "") -> dict[str, Any]:
     done = set(pub_record.get("published_ids") or [])
     if forced_id:
-        for item in CURATED_LONG_STORIES:
+        for item in CURATED_LONG_CASES:
             if item["id"] == forced_id:
                 return item
-    for item in CURATED_LONG_STORIES:
+    for item in CURATED_LONG_CASES:
         if item["id"] not in done:
             return item
-    idx = len(pub_record.get("uploads") or []) % len(CURATED_LONG_STORIES)
-    base = dict(CURATED_LONG_STORIES[idx])
+    idx = len(pub_record.get("uploads") or []) % len(CURATED_LONG_CASES)
+    base = dict(CURATED_LONG_CASES[idx])
     base["id"] = f"{base['id']}_ep{len(pub_record.get('uploads') or []) + 1}"
     return base
 
 
-def build_fallback_long_story(spec: dict[str, Any]) -> dict[str, Any]:
-    title = spec["title"]
+def build_fallback_long_case(spec: dict[str, Any]) -> dict[str, Any]:
+    title = orch.apply_safety_filter(spec["title"])
     series = spec["series"]
-    moral = spec["moral"]
+    angle = orch.apply_safety_filter(spec["angle"])
     palette = spec["palette"]
-    hero = spec["hero"]
-    friend = spec["friend"]
-    mentor = spec["mentor"]
-    h_name = CHARACTER_NAMES.get(hero, "Barnaby Bear")
-    f_name = CHARACTER_NAMES.get(friend, "Star Buddy")
-    m_name = CHARACTER_NAMES.get(mentor, "Wise Owl")
-    h_vis = CHARACTER_VISUALS.get(hero, "adorable 3D Pixar-style animal hero")
-    f_vis = CHARACTER_VISUALS.get(friend, "cute 3D Pixar-style animal companion")
-    m_vis = CHARACTER_VISUALS.get(mentor, "warm wise 3D Pixar-style owl")
+
+    env_desc = {
+        "cave_diving": "flooded limestone cave passage, narrow rock squeeze, suspended silt clouds, cold turquoise-black water",
+        "arctic_ice": "crushing polar pack ice, frosted wooden ship timbers, howling blizzard fog, stark blue-grey twilight",
+        "deep_sea": "crushing abyssal North Sea seabed, industrial saturation diving bell, severed umbilical cable, cold floodlights",
+        "everest_ridge": "knife-edge Himalayan snow ridge at 28,000 feet, howling whiteout storm, iced oxygen masks, sheer cliff drop",
+    }.get(palette, "extreme subterranean survival environment, harsh shadows, volumetric headlamp beam")
+
+    style_tail = (
+        "dark claustrophobic hyper-realistic cinematic survival documentary photography, "
+        "volumetric headlamp and spotlight beams, moody atmospheric haze, dramatic camera angle, "
+        "zero text, zero watermarks, 16:9 widescreen"
+    )
 
     beats = [
-        (hero, "curious", f"Wait—why did every lantern in {series} flicker out right before bedtime?", f"Wide cinematic shot of {h_vis} standing in a cozy glowing woodland clearing as warm lanterns flicker out one by one under twilight stars", "THE MYSTERY BEGINS"),
-        (hero, "surprised", f"{h_name} gasped softly as a tiny golden map drifted onto the mossy doorstep.", f"Medium close-up of {h_vis} looking amazed at a glowing golden parchment map floating gently onto a mossy forest doorstep", "A GOLDEN CLUE"),
-        (friend, "curious", f"Just then, {f_name} hurried up the winding path with a worried little squeak.", f"Dynamic wide shot of {f_vis} running along a flower-lined cobblestone trail under warm sunset rays toward the cozy cottage", "A FRIEND IN NEED"),
-        (friend, "caring", f"'The magic light is missing,' {f_name} whispered, 'and the forest paths are turning dark!'", f"Two-shot of {h_vis} and {f_vis} talking earnestly together beneath tall enchanted trees with soft twilight mist", "THE URGENT QUEST"),
-        (hero, "determined", f"{h_name} took a deep, brave breath and tucked the golden map into a tiny satchel.", f"Heroic low-angle shot of {h_vis} smiling bravely with a tiny adventure satchel strapped over one shoulder", "BRAVE HEART"),
-        (mentor, "caring", f"High in the silver oak, {m_name} blinked kindly and pointed toward Whispering Valley.", f"Warm cinematic shot of {m_vis} perched on a lantern-lit oak branch pointing a feathery wing toward a distant glowing valley", "WISE ADVICE"),
-        (hero, "curious", f"Together, the two friends tiptoed across stepping stones sparkling over a crystal brook.", f"Sweeping wide adventure shot of {h_vis} and {f_vis} hopping carefully across glowing river stones in a magical woodland stream", "CRYSTAL BROOK"),
-        (friend, "surprised", f"Suddenly, a playful gust of wind swirled colorful leaves all around their path!", f"Dynamic action frame of autumn and emerald leaves swirling playfully in golden air as {h_vis} and {f_vis} shield their eyes laughing", "SWIRLING WIND"),
-        (hero, "caring", f"When {f_name} stumbled on a root, {h_name} reached out right away to help.", f"Heartwarming storybook shot of {h_vis} gently helping {f_vis} stand up on a soft mossy trail bathed in warm golden sunbeams", "HELPING PAWS"),
-        (mentor, "happy", f"Ahead stood an ancient stone arch covered in glowing wildflowers and friendly fireflies.", f"Grand wide shot of an enchanted mossy stone archway covered in luminescent flowers and dancing golden fireflies", "THE HIDDEN ARCH"),
-        (hero, "determined", f"Working side by side, they turned the silver star dial until the arch clicked open.", f"Close-up action shot of {h_vis} and {f_vis} pushing a glowing carved stone star wheel together as warm magic light beams out", "TOGETHER WE CAN"),
-        (friend, "happy", f"Inside, the lost light floated safely in a crystal dome, waiting for kind hearts to find it!", f"Magical wide interior shot of a radiant floating golden lantern inside a shimmering crystal cavern filled with soft pastel glow", "THE TREASURE FOUND"),
-        (hero, "happy", f"With a joyful cheer, they carried the warm glow back home across the starry meadow.", f"Sweeping wide shot of {h_vis} and {f_vis} walking proudly home holding a glowing golden lantern lighting up the starry meadow", "LIGHT RETURNS"),
-        (hero, "happy", f"Remember, friend: {moral.lower()}. Goodnight, little dreamer!", f"Cozy heartwarming wide celebration shot of {h_vis}, {f_vis}, and {m_vis} smiling together under twinkling stars and warm cottage lanterns", "SWEET DREAMS"),
+        ("tense", "No signal. No backup line. One small miscalculation puts everything past the point of return.", f"Extreme close-up of a gloved hand gripping a tensioned guide line inside {env_desc}", "POINT OF NO RETURN", "BOOM!"),
+        ("dread", f"That is the unforgiving reality behind {title.lower()}.", f"Wide dramatic establishing shot of {env_desc} under ominous storm or abyssal shadow", "CASE FILE OPEN", "WHOOSH!"),
+        ("tense", angle, f"Tense medium shot of an expedition specialist checking pressure gauges and gear inside {env_desc}", "CRITICAL RISK", "PING!"),
+        ("claustrophobic", "At first, conditions looked manageable—clear readings, steady breathing, and a routine plan.", f"Over-the-shoulder shot moving deeper into {env_desc} as a single narrow light beam cuts forward", "THE DESCENT", ""),
+        ("urgent", "Then the environment shifted faster than anyone could correct.", f"Dynamic low-angle shot of sudden turbulence, swirling silt, snow, or shifting ice slamming across {env_desc}", "SYSTEM FAILURE", "SNAP!"),
+        ("dread", "Every gauge began creeping toward its red line at once.", f"Macro documentary frame of a frosted analog pressure gauge trembling inside {env_desc}", "RED LINE", "HEARTBEAT!"),
+        ("claustrophobic", "In conditions like this, panic burns precious reserve supply up to three times faster.", f"Tight claustrophobic frame facing a helmet visor glowing faintly in dark {env_desc}", "ZERO VISIBILITY", "THUD!"),
+        ("tense", "Physics takes over where guesswork ends—pressure, cold, and time leave zero margin.", f"Dramatic wide cross-section style cinematic angle showing vast dark scale dwarfing one lone explorer in {env_desc}", "COLD PHYSICS", ""),
+        ("urgent", "Rescue teams miles away raced against collapsing weather and failing equipment.", f"Gritty night documentary shot of emergency beacons and floodlights piercing harsh mist near {env_desc}", "RACE AGAINST TIME", "PING!"),
+        ("tense", "The only way through was total discipline—slow breaths, strict landmarks, and trusting instruments over instinct.", f"Steady close-up of gloved fingers tracing a taut guideline knot illuminated by headlamp in {env_desc}", "STAY CALM", ""),
+        ("urgent", "Minutes stretched into hours while the margin between rescue and disaster narrowed to inches.", f"High-tension silhouette shot framed inside a tight corridor of {env_desc} backlit by harsh light", "FINAL MARGIN", "HEARTBEAT!"),
+        ("dread", "One final obstacle blocked the exit route just shy of safety.", f"Dramatic low-angle view staring upward toward a distant shaft of dim light through {env_desc}", "ONE LAST WALL", "THUD!"),
+        ("relief", "Inch by inch, the narrow gap finally gave way to open air and waiting recovery lights.", f"Atmospheric wide cinematic shot of dim dawn rescue lights emerging beyond the edge of {env_desc}", "BREAKING THROUGH", "WHOOSH!"),
+        ("tense", "Out here, survival rarely comes down to luck—it comes down to the one mistake you refuse to make.", f"Slow haunting wide pull-back shot of lone beacon light fading across vast silent {env_desc}", "ZERO MARGIN", "BOOM!"),
     ]
 
     scenes = []
-    for idx, (char_k, emo, narr, vis, badge) in enumerate(beats):
+    for idx, (emo, narr, vis, badge, sfx) in enumerate(beats):
         scenes.append({
             "sceneIndex": idx,
-            "narration": narr,
-            "visual_prompt": vis,
-            "character_key": char_k,
+            "narration": orch.apply_safety_filter(narr),
+            "visual_prompt": f"{vis}, {style_tail}",
+            "character_key": "explorer",
             "emotion": emo,
-            "action_preset": "bounce_talk",
+            "action_preset": "push_in" if idx % 2 == 0 else "drift_right",
             "bg_setting": palette,
             "caption_badge": badge,
-            "sfx_cue": "",
+            "sfx_cue": sfx,
         })
 
+    desc = orch.apply_safety_filter(
+        f"{title}\n\n{angle}\n\n"
+        "Zero Margin breaks down real extreme survival incidents, narrow escapes, and the unforgiving physics of the planet's harshest environments.\n\n"
+        "#survival #truestory #cavediving #deepsea #documentary"
+    )
     return {
         "sr_no": spec["id"],
         "series": series,
         "title": title,
-        "moral": moral,
         "theme_palette": palette,
         "thumbnail_hook": spec["hook"],
         "scenes": scenes,
-        "youtube_title": f"{title} | Bedtime Moral Story for Kids",
-        "youtube_description": (
-            f"Join {h_name} and {f_name} in '{title}' — a cozy 3D animated bedtime & moral adventure story for kids and families! "
-            f"Moral of the story: {moral}.\n\n"
-            "#WonderTaleKids #KidsStories #BedtimeStories #MoralStories #3DAnimation #KidsStorytime"
-        ),
+        "youtube_title": title[:72],
+        "youtube_description": desc,
         "tags": [
-            "WonderTale Kids",
-            "bedtime stories for kids",
-            "kids moral stories",
-            "3D animated kids story",
-            "children bedtime story",
-            "stories for kids in English",
+            "Zero Margin",
+            "extreme survival",
+            "true survival stories",
+            "cave diving",
+            "deep sea disaster",
+            "mountain survival",
+            "survival documentary",
             series,
         ],
     }
 
 
-def generate_long_story_with_gemini(spec: dict[str, Any]) -> dict[str, Any]:
+def generate_long_case_with_gemini(spec: dict[str, Any]) -> dict[str, Any]:
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
-        orch.log("No GEMINI_API_KEY set; using curated 14-chapter long story.")
-        return build_fallback_long_story(spec)
+        orch.log("No GEMINI_API_KEY set; using curated 14-chapter extreme survival case file.")
+        return build_fallback_long_case(spec)
 
     try:
         from google import genai
         from google.genai import types
     except Exception:
-        return build_fallback_long_story(spec)
+        return build_fallback_long_case(spec)
 
     client = genai.Client(api_key=api_key)
     prompt = f"""
-You are the head 3D Pixar-style children's storybook writer for "WonderTale Kids" (US English family audience).
-Write a warm, engaging, 100% child-safe 14-chapter 16:9 Long-Form Bedtime/Adventure Story (~2.5 to 3.5 minutes spoken).
+You are the lead documentary scriptwriter for "Zero Margin" — a serious, high-retention US adult YouTube channel covering Extreme Survival & Real Disasters.
+Write a gripping, reach-safe 14-scene 16:9 Long-Form Case File (~2.5 to 3.5 minutes spoken).
 
-Story Brief:
+Case Brief:
 - Series: {spec['series']}
 - Title: {spec['title']}
-- Moral: {spec['moral']}
-- Hero: {spec['hero']}, Friend: {spec['friend']}, Mentor: {spec['mentor']}
+- Angle: {spec['angle']}
 - Palette: {spec['palette']}
 
-RULES:
-1. Return ONLY valid JSON with keys: "title", "moral", "theme_palette", "thumbnail_hook", "scenes", "youtube_title", "youtube_description", "tags".
+STRICT RULES:
+1. Return ONLY valid JSON with keys: "title", "theme_palette", "thumbnail_hook", "scenes", "youtube_title", "youtube_description", "tags".
 2. "scenes" MUST contain EXACTLY 14 distinct scene objects (sceneIndex 0..13).
-3. Each scene narration MUST be 22 to 32 spoken words (rich, cozy US English storytelling, easy for kids aged 4-9). Scene 0 MUST start with an immediate curiosity hook!
-4. Each scene MUST have a unique widescreen 16:9 "visual_prompt" (20-35 words) describing the 3D Pixar-style characters, setting, action, and lighting.
-5. Each scene keys: "sceneIndex", "narration", "visual_prompt", "character_key" (one of "fox_cub","little_bear","wise_owl","sunny_bunny","star_buddy"), "emotion" ("happy","curious","surprised","determined","caring"), "bg_setting" ("sunny_meadow","starry_night","cozy_cottage","magic_woods"), "caption_badge" (2-4 uppercase words).
-6. "thumbnail_hook": 3-4 punchy uppercase words.
-7. "youtube_title": high-CTR US kids story title under 72 chars (NO #Shorts).
+3. Scene 0 MUST open mid-crisis with an immediate shock hook (NO "In this video", NO "Welcome", NO slow intro).
+4. Each scene narration MUST be 20 to 30 spoken words — serious, gripping documentary pacing.
+5. Do NOT include any outro, summary, or "subscribe/follow" CTA. Focus strictly on survival decisions, narrow escapes, physics of extreme environments, and critical mistakes.
+6. SAFETY FILTER: NEVER use graphic suppressed words (suicide, corpse, mutilated, gore, died brutally, bloodbath, slaughter).
+7. Each scene MUST have a unique widescreen 16:9 "visual_prompt" (22-35 words) describing dark, claustrophobic, hyper-realistic cinematic survival documentary photography with volumetric headlamp/spotlight beams, zero text, zero watermarks, zero cartoons.
+8. Each scene keys: "sceneIndex", "narration", "visual_prompt", "emotion" ("tense","urgent","claustrophobic","dread","relief"), "bg_setting" ("cave_diving","everest_ridge","deep_sea","arctic_ice","desert_canyon","underground_mine"), "caption_badge" (2-3 uppercase words), "sfx_cue" ("BOOM!","THUD!","HEARTBEAT!","WHOOSH!","PING!","SNAP!", or "").
+9. "thumbnail_hook": 2-4 punchy uppercase words.
+10. "youtube_title": high-CTR US curiosity title under 72 chars (NO #Shorts).
 """.strip()
 
     models_env = os.environ.get("GEMINI_MODELS", "").strip()
     models = [m.strip() for m in models_env.split(",") if m.strip()] if models_env else list(orch.DEFAULT_GEMINI_MODELS)
     for model_name in models:
         try:
-            orch.log(f"Generating 14-chapter long story with {model_name}...")
+            orch.log(f"Generating 14-scene survival case file with {model_name}...")
             resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.75, response_mime_type="application/json"),
+                config=types.GenerateContentConfig(temperature=0.7, response_mime_type="application/json"),
             )
-            raw = extract_json_payload(resp.text or "")
+            raw = orch.extract_json_payload(resp.text or "")
             scenes = raw.get("scenes") or []
             if len(scenes) >= 10:
                 raw["sr_no"] = spec["id"]
                 raw["series"] = spec["series"]
-                raw.setdefault("title", spec["title"])
-                raw.setdefault("moral", spec["moral"])
+                raw["title"] = orch.apply_safety_filter(str(raw.get("title") or spec["title"]))
+                raw["youtube_title"] = orch.apply_safety_filter(str(raw.get("youtube_title") or raw["title"]))[:72]
+                raw["youtube_description"] = orch.apply_safety_filter(
+                    str(raw.get("youtube_description") or f"{raw['title']}\n\n#survival #truestory #cavediving #deepsea")
+                )
                 raw.setdefault("theme_palette", spec["palette"])
                 raw.setdefault("thumbnail_hook", spec["hook"])
+                for idx, sc in enumerate(scenes):
+                    sc["sceneIndex"] = idx
+                    sc["narration"] = orch.apply_safety_filter(str(sc.get("narration") or ""))
+                    sc["visual_prompt"] = orch.apply_safety_filter(str(sc.get("visual_prompt") or ""))
+                    sc["character_key"] = "explorer"
+                    sc.setdefault("bg_setting", spec["palette"])
+                    sc.setdefault("caption_badge", f"PART {idx + 1}")
+                raw["scenes"] = scenes
                 return raw
         except Exception as exc:
-            orch.log(f"Long story Gemini {model_name} failed ({exc}); trying next.")
-    return build_fallback_long_story(spec)
+            orch.log(f"Long case Gemini {model_name} failed ({exc}); trying next.")
+    return build_fallback_long_case(spec)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WonderTale Kids 16:9 Long-Form Story Pipeline")
-    parser.add_argument("--saga-id", default="", help="Optional curated story ID")
+    parser = argparse.ArgumentParser(description="Zero Margin 16:9 Extreme Survival Case Files Pipeline")
+    parser.add_argument("--saga-id", default="", help="Optional curated case ID")
     parser.add_argument("--dry-run", action="store_true", help="Render without YouTube upload")
     parser.add_argument("--privacy-status", default=os.environ.get("PRIVACY_STATUS", "public"))
     args = parser.parse_args()
 
     dry_run = bool(args.dry_run or orch.is_truthy(os.environ.get("DRY_RUN", "false")))
     pub_record = load_published_long()
-    spec = pick_next_long_story(pub_record, args.saga_id or os.environ.get("SAGA_ID", "").strip())
+    spec = pick_next_long_case(pub_record, args.saga_id or os.environ.get("SAGA_ID", "").strip())
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    story = generate_long_story_with_gemini(spec)
+    story = generate_long_case_with_gemini(spec)
     LONG_SCRIPT_PATH.write_text(json.dumps(story, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    # 1. Synthesize US English narration + gentle music mix via voice.py
-    orch.log("Synthesizing US English long-story narration via voice.py...")
+    # 1. Synthesize deep US male documentary narration (unclamped via --long)
+    orch.log("Synthesizing US documentary long-form narration via voice.py (--long)...")
+    env = os.environ.copy()
+    env["LONG_MODE"] = "1"
     subprocess.run(
         [
             sys.executable,
@@ -298,12 +275,14 @@ def main() -> int:
             str(LONG_SCRIPT_PATH),
             "--fps",
             str(int(os.environ.get("RENDER_FPS", "24") or "24")),
+            "--long",
         ],
+        env=env,
         check=True,
     )
 
-    # 2. Generate 16:9 widescreen storybook illustrations (1344x768)
-    orch.log("Generating 16:9 widescreen 3D storybook illustrations...")
+    # 2. Generate 16:9 dark cinematic survival documentary visuals (1344x768)
+    orch.log("Generating 16:9 cinematic survival visuals...")
     subprocess.run(
         [
             sys.executable,
@@ -352,14 +331,19 @@ def main() -> int:
         orch.log("DRY_RUN=true: skipping YouTube upload and published_long.json update.")
         return 0
 
-    # 4. Upload to YouTube (US channel targeting) + custom thumbnail
-    yt_title = str(story.get("youtube_title") or story["title"])[:95]
-    yt_desc = str(story.get("youtube_description") or f"{story['title']} — WonderTale Kids Moral Story")
-    yt_tags = list(story.get("tags") or ["WonderTale Kids", "bedtime stories for kids", "kids moral stories"])
-    made_for_kids = orch.is_truthy(os.environ.get("MADE_FOR_KIDS", "false"))
+    # 4. Upload to YouTube (Not Made for Kids, Category 27 Education, en-US) + custom thumbnail
+    yt_title = orch.apply_safety_filter(str(story.get("youtube_title") or story["title"]))[:95]
+    yt_desc = orch.apply_safety_filter(
+        str(story.get("youtube_description") or f"{story['title']} — Zero Margin Extreme Survival\n\n#survival #truestory #cavediving #deepsea")
+    )
+    yt_tags = [
+        orch.apply_safety_filter(str(t))
+        for t in (story.get("tags") or ["Zero Margin", "extreme survival", "true survival stories", "cave diving", "deep sea"])
+        if str(t).strip()
+    ]
 
     youtube = orch.build_youtube_client()
-    orch.verify_youtube_channel(youtube, os.environ.get("EXPECTED_CHANNEL_NAME", "WonderTale Kids"))
+    orch.verify_youtube_channel(youtube, os.environ.get("EXPECTED_CHANNEL_NAME", orch.DEFAULT_CHANNEL_NAME))
     from googleapiclient.http import MediaFileUpload
 
     body = {
@@ -367,13 +351,13 @@ def main() -> int:
             "title": yt_title,
             "description": yt_desc,
             "tags": yt_tags,
-            "categoryId": "1",
-            "defaultLanguage": "en",
+            "categoryId": os.environ.get("YOUTUBE_CATEGORY_ID", orch.DEFAULT_CATEGORY_ID),
+            "defaultLanguage": "en-US",
             "defaultAudioLanguage": "en-US",
         },
         "status": {
             "privacyStatus": args.privacy_status,
-            "selfDeclaredMadeForKids": made_for_kids,
+            "selfDeclaredMadeForKids": False,
         },
     }
     media = MediaFileUpload(str(LONG_VIDEO_PATH), chunksize=8 * 1024 * 1024, resumable=True, mimetype="video/mp4")
@@ -382,7 +366,7 @@ def main() -> int:
     while response is None:
         _, response = request.next_chunk()
     video_id = response["id"]
-    orch.log(f"Uploaded Long Story to YouTube: https://www.youtube.com/watch?v={video_id}")
+    orch.log(f"Uploaded Zero Margin Long Case to YouTube: https://www.youtube.com/watch?v={video_id}")
 
     if LONG_THUMB_PATH.is_file():
         thumb_media = MediaFileUpload(str(LONG_THUMB_PATH), mimetype="image/jpeg")
